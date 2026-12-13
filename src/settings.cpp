@@ -180,6 +180,7 @@ void save_settings(const std::filesystem::path& directory, const Settings& setti
         file << std::boolalpha
              << "layout = " << preset_names[settings.preset] << '\n'
              << "theme = " << settings.themes[settings.theme].name << '\n'
+             << "background = " << (settings.terminal_background ? "terminal" : "theme") << '\n'
              << "unicode = " << settings.unicode << '\n'
              << "release_effect = " << settings.release_effect << '\n'
              << "input = " << (settings.enhanced_input ? "auto" : "legacy") << '\n'
@@ -257,6 +258,9 @@ Settings load_settings(const std::filesystem::path& directory) {
         read_file(path, [&](auto name, auto value) {
             if (name == "layout") set_layout(settings, value);
             else if (name == "theme") set_theme(settings, value);
+            else if (name == "background" && (value == "theme" || value == "terminal")) {
+                settings.terminal_background = value == "terminal";
+            }
             else if (name == "unicode") settings.unicode = boolean(value);
             else if (name == "release_effect") settings.release_effect = boolean(value);
             else if (name == "fn_key") settings.fn_key = fn_code(value);

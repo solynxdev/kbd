@@ -25,6 +25,7 @@ struct Theme {
 struct Settings {
     Preset preset = compact;
     std::size_t theme = 0;
+    bool terminal_background = false;
     bool unicode = true;
     bool release_effect = true;
     bool enhanced_input = true;

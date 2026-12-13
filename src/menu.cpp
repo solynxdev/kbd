@@ -25,6 +25,7 @@ struct Option {
 
 constexpr std::array options{
     Option{"Layout"}, Option{"Theme"}, Option{"Fn key"},
+    Option{"Background", &Settings::terminal_background},
     Option{"Shift legends", &Settings::shift_layer},
     Option{"Unicode", &Settings::unicode},
     Option{"Rounded corners", &Settings::rounded},
@@ -49,6 +50,9 @@ std::string value(const Settings& settings, int index) {
     if (index == 1) return settings.themes[settings.theme].name;
     if (index == 2) return std::string(fn_name(settings.fn_key));
     const auto& option = options[index];
+    if (option.toggle == &Settings::terminal_background) {
+        return settings.terminal_background ? "terminal" : "theme";
+    }
     if (option.toggle) return std::string(on_off(settings.*option.toggle));
     return std::to_string(settings.*option.number);
 }
@@ -93,7 +97,7 @@ void draw_menu(const Menu& menu, const Settings& settings, int page, int muted, 
         centered(footer, "Tab switch   Esc close", muted);
     } else {
         const int first = std::clamp(menu.selected - visible / 2, 0, total - visible);
-        const int label_width = std::min(18, width - 10);
+        const int label_width = std::min(18, width - 12);
         const int value_width = width - label_width - 4;
         for (int line = 0; line < visible; ++line) {
             const int index = first + line;
@@ -158,7 +162,8 @@ bool handle_menu(Menu& menu, Settings& settings, const Event& event,
         else settings.*option.number = std::clamp(settings.*option.number + step * option.step,
                                                   option.low, option.high);
     }
-    menu.message = menu.selected == 14 ? "Input change takes effect on restart" : "";
+    menu.message = options[menu.selected].toggle == &Settings::enhanced_input ?
+        "Input change takes effect on restart" : "";
     return true;
 }
 

@@ -26,7 +26,9 @@ kbd creates `~/.config/kbd/config.conf` and a sample theme the first time you op
 | Ctrl+G | Change theme |
 | Ctrl+Q | Quit |
 
-Use the arrow keys in settings and press **S** to save. Use **Tab** to see credits or **Esc** to go back. The menu lets you change the key spacing, turn off effects, and hide the typing line. You can also put custom themes in `~/.config/kbd/themes/`. Set `background = terminal` in a theme to use your terminal’s background.
+The settings menu edits the same options as `config.conf`. Use the arrow keys to change a setting and press **S** to save. Use **Tab** to see credits or **Esc** to go back. Choose **Background → terminal** to inherit your terminal’s background or **theme** to use the selected theme’s background.
+
+Custom themes are `.conf` files in `~/.config/kbd/themes/`. They use one `name = value` per line and xterm palette numbers from 0 to 255. A theme can also set `background = terminal` as its own default.
 
 ## Terminals
 

@@ -42,20 +42,34 @@ struct Styles {
     int edge = A_DIM;
     int held = A_REVERSE | A_BOLD;
     int released = A_UNDERLINE;
+    int cap_corner = 0;
+    int held_corner = 0;
+    int released_corner = 0;
 };
 
-Styles palette(const Theme& theme, bool default_colors) {
+Styles palette(const Settings& settings, bool default_colors) {
     if (!has_colors() || COLOR_PAIRS < 7) return {};
+    const auto& theme = settings.themes[settings.theme];
     if (COLORS >= 256) {
-        const short background = theme.background < 0 && !default_colors ? COLOR_BLACK : theme.background;
+        const bool inherit_background = settings.terminal_background || theme.background < 0;
+        const short background = inherit_background ? (default_colors ? -1 : COLOR_BLACK) :
+                                 theme.background;
         init_pair(1, theme.text, background);
         init_pair(2, theme.muted, background);
         init_pair(3, theme.text, theme.cap);
         init_pair(4, theme.edge, background);
         init_pair(5, theme.ink, theme.accent);
         init_pair(6, theme.text, theme.afterglow);
-        return {COLOR_PAIR(1), COLOR_PAIR(2), COLOR_PAIR(3), COLOR_PAIR(4),
-                COLOR_PAIR(5) | A_BOLD, COLOR_PAIR(6)};
+        Styles styles{COLOR_PAIR(1), COLOR_PAIR(2), COLOR_PAIR(3), COLOR_PAIR(4),
+                      COLOR_PAIR(5) | A_BOLD, COLOR_PAIR(6)};
+        if (COLOR_PAIRS >= 10 && init_pair(7, theme.cap, background) == OK &&
+            init_pair(8, theme.accent, background) == OK &&
+            init_pair(9, theme.afterglow, background) == OK) {
+            styles.cap_corner = COLOR_PAIR(7);
+            styles.held_corner = COLOR_PAIR(8);
+            styles.released_corner = COLOR_PAIR(9);
+        }
+        return styles;
     }
     if (theme.basic_accent >= 0 && COLORS >= 8) {
         init_pair(3, COLOR_WHITE, COLOR_BLACK);
@@ -170,7 +184,9 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
     const int board = 2;
     const int board_height = LINES - status_rows(settings);
     const int footer = board + board_height;
-    const bool unicode = settings.unicode && wcwidth(L'╭') == 1;
+    const bool unicode = settings.unicode && wcwidth(L'▀') == 1;
+    const bool cut_corners = unicode && settings.rounded && wcwidth(L'▟') == 1 &&
+                             wcwidth(L'▙') == 1 && wcwidth(L'▜') == 1 && wcwidth(L'▛') == 1;
     const bool fn_layer = layout.rows == 5 && settings.fn_key != 0 && states[settings.fn_key].held;
     const bool shift = settings.shift_layer && (states[left_shift].held || states[right_shift].held);
 
@@ -201,7 +217,8 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         const bool down = pressed(state, now) || pressed(fn_state, now);
         const int y = top + (down ? travel : 0);
         const bool locked = (key.code == caps_lock && caps) || (key.code == num_lock && num);
-        const int style = down ? styles.held : state.until > now || fn_output ? styles.released :
+        const bool fading = state.until > now || fn_output;
+        const int style = down ? styles.held : fading ? styles.released :
                           locked ? styles.cap | A_BOLD | A_UNDERLINE : styles.cap;
         if (!down && travel != 0) {
             glyph(y + height, x, unicode ? L'▀' : '-', key_width, styles.edge);
@@ -210,10 +227,14 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
             attrset(style);
             mvhline(y + line, x, ' ', key_width);
         }
-        const bool rounded = unicode && settings.rounded && height >= 2 && key_width >= 4;
+        const int corner = down ? styles.held_corner : fading ? styles.released_corner :
+                           styles.cap_corner;
+        const bool rounded = cut_corners && corner != 0 && height >= 2 && key_width >= 4;
         if (rounded) {
-            glyph(y, x, L'╭', 1, style);
-            glyph(y, x + key_width - 1, L'╮', 1, style);
+            glyph(y, x, L'▟', 1, corner);
+            glyph(y, x + key_width - 1, L'▙', 1, corner);
+            glyph(y + height - 1, x, L'▜', 1, corner);
+            glyph(y + height - 1, x + key_width - 1, L'▛', 1, corner);
         }
         const int label_y = y + (height - 1) / 2;
         const bool show_function = fn_output || (fn_layer && fn_position != function_positions.npos);
@@ -281,7 +302,7 @@ void update_text(std::wstring& typed, const Event& event) {
 
 int key_loop(Settings settings, const std::filesystem::path& directory, bool default_colors) {
     auto layout = make_layout(settings.preset, settings.fn_key);
-    auto styles = palette(settings.themes[settings.theme], default_colors);
+    auto styles = palette(settings, default_colors);
     KeyStates states;
     Menu menu;
     std::wstring typed;
@@ -376,7 +397,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
             if (menu.open) {
                 if (handle_menu(menu, settings, event, directory)) {
                     layout = make_layout(settings.preset, settings.fn_key);
-                    styles = palette(settings.themes[settings.theme], default_colors);
+                    styles = palette(settings, default_colors);
                 }
                 if (!settings.show_text) typed.clear();
                 dirty = true;
@@ -389,7 +410,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
             }
             if (command == 7) {
                 settings.theme = (settings.theme + 1) % settings.themes.size();
-                styles = palette(settings.themes[settings.theme], default_colors);
+                styles = palette(settings, default_colors);
                 clearok(stdscr, TRUE);
                 dirty = true;
             }
