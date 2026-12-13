@@ -32,6 +32,8 @@ Choose **Rounded corners → outline** for btop-style Unicode borders. Short key
 
 Choose **Rounded corners → pixels** for smooth, filled keycaps. This uses the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) when the terminal supports it. Otherwise kbd uses the stepped Unicode caps. Press **S** to save the choice as `rounded = pixels`.
 
+**Pixel radius** sets the corner radius as a percentage of one terminal cell’s width. **Pixel shadow** sets the base depth as a percentage of one cell’s height. A pressed cap moves down just far enough to cover the base. Set the shadow to 0% for a flat cap that changes color in place.
+
 Custom themes are `.conf` files in `~/.config/kbd/themes/`. You can mix hex colors and xterm palette numbers in the same file:
 
 ```ini

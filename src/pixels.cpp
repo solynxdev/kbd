@@ -41,10 +41,8 @@ int coverage(int x, int y, int width, int height, double radius) {
 }
 
 std::vector<unsigned char> raster(int width, int height, int travel, bool down,
-                                  int face, int edge, int cell_width) {
-    const double radius = std::min({width / 2.0, height / 2.0, cell_width * 0.65});
-    const int drop = travel == 0 ? 0 : std::max(1, travel / 3);
-    const int position = down ? travel : 0;
+                                  int face, int edge, double radius, int drop) {
+    const int position = down ? drop : 0;
     const int rows = height + travel;
     std::vector<unsigned char> data(static_cast<std::size_t>(width) * rows * 4);
     for (int y = 0; y < rows; ++y) {
@@ -123,8 +121,9 @@ void Pixels::begin_frame(int columns, int rows) {
     }
 }
 
-void Pixels::add_key(int x, int y, int width, int height, int travel, bool down, int face, int edge) {
-    const Sprite sprite{width, height, travel, face, edge, down};
+void Pixels::add_key(int x, int y, int width, int height, int travel, bool down, int face, int edge,
+                     int radius_percent, int shadow_percent) {
+    const Sprite sprite{width, height, travel, face, edge, radius_percent, shadow_percent, down};
     const auto [entry, inserted] = sprites.try_emplace(sprite, 0);
     if (inserted) entry->second = upload(sprite);
     frame.push_back({entry->second, x, y, width, height + travel});
@@ -135,7 +134,10 @@ int Pixels::upload(const Sprite& sprite) {
     const int height = std::max(1, std::min(sprite.height * cell_height, 384));
     const int travel = sprite.travel == 0 ? 0 :
                        std::max(1, height * sprite.travel / sprite.height);
-    auto data = raster(width, height, travel, sprite.down, sprite.face, sprite.edge, cell_width);
+    const int drop = (travel * sprite.shadow_percent + 50) / 100;
+    const double radius = std::min({width / 2.0, height / 2.0,
+                                    width * sprite.radius_percent / (100.0 * sprite.width)});
+    auto data = raster(width, height, travel, sprite.down, sprite.face, sprite.edge, radius, drop);
     const char* compression = "";
 #ifdef KBD_HAVE_ZLIB
     uLongf size = compressBound(data.size());

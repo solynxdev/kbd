@@ -19,7 +19,8 @@ public:
     void reset();
 
     void begin_frame(int columns, int rows);
-    void add_key(int x, int y, int width, int height, int travel, bool down, int face, int edge);
+    void add_key(int x, int y, int width, int height, int travel, bool down, int face, int edge,
+                 int radius_percent, int shadow_percent);
     void present();
 
 private:
@@ -29,6 +30,8 @@ private:
         int travel;
         int face;
         int edge;
+        int radius_percent;
+        int shadow_percent;
         bool down;
         auto operator<=>(const Sprite&) const = default;
     };

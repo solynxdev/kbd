@@ -24,6 +24,7 @@ struct Option {
     int high = 0;
     int step = 1;
     bool corners = false;
+    std::string_view suffix{};
 };
 
 constexpr std::array options{
@@ -32,6 +33,10 @@ constexpr std::array options{
     Option{"Shift legends", &Settings::shift_layer},
     Option{"Unicode", &Settings::unicode},
     Option{.label = "Rounded corners", .corners = true},
+    Option{.label = "Pixel radius", .number = &Settings::pixel_radius,
+           .high = max_pixel_radius, .step = 5, .suffix = "%"},
+    Option{.label = "Pixel shadow", .number = &Settings::pixel_shadow,
+           .high = max_pixel_shadow, .step = 5, .suffix = "%"},
     Option{"Release effect", &Settings::release_effect},
     Option{"Release time", nullptr, &Settings::release_ms, 20, 500, 10},
     Option{"Particles", &Settings::particles},
@@ -58,7 +63,9 @@ std::string value(const Settings& settings, int index) {
         return settings.terminal_background ? "terminal" : "theme";
     }
     if (option.toggle) return std::string(on_off(settings.*option.toggle));
-    return std::to_string(settings.*option.number);
+    auto result = std::to_string(settings.*option.number);
+    result += option.suffix;
+    return result;
 }
 
 void centered(int row, std::string_view label, int style) {

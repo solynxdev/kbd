@@ -286,7 +286,8 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
                                states[KEY_F(static_cast<int>(fn_position) + 1)] : states[0];
         const bool fn_output = fn_state.held || fn_state.until > now;
         const bool down = pressed(state, now) || pressed(fn_state, now);
-        const int y = top + (down ? travel : 0);
+        const int legend_travel = use_pixels ? (travel * settings.pixel_shadow + 50) / 100 : travel;
+        const int y = top + (down ? legend_travel : 0);
         const bool locked = (key.code == caps_lock && caps) || (key.code == num_lock && num);
         const bool fading = state.until > now || fn_output;
         const int locked_style = locked ? A_BOLD | A_UNDERLINE : 0;
@@ -296,7 +297,7 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         if (use_pixels) {
             const auto fill = down ? theme.accent : fading ? theme.afterglow : theme.cap;
             pixels.add_key(x, top, key_width, height, travel, down, pixel_color(fill),
-                           pixel_color(theme.edge));
+                           pixel_color(theme.edge), settings.pixel_radius, settings.pixel_shadow);
         } else if (!down && travel != 0) {
             glyph(y + height, x, unicode ? L'▀' : '-', key_width, styles.edge);
         }
