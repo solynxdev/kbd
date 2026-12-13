@@ -9,16 +9,23 @@
 
 namespace kbd {
 
+struct ThemeColor {
+    int value;
+    bool rgb;
+
+    constexpr ThemeColor(int value, bool rgb = false) : value(value), rgb(rgb) {}
+};
+
 struct Theme {
     std::string name;
-    short background;
-    short cap;
-    short edge;
-    short text;
-    short muted;
-    short accent;
-    short ink;
-    short afterglow;
+    ThemeColor background;
+    ThemeColor cap;
+    ThemeColor edge;
+    ThemeColor text;
+    ThemeColor muted;
+    ThemeColor accent;
+    ThemeColor ink;
+    ThemeColor afterglow;
     short basic_accent;
 };
 

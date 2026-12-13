@@ -47,24 +47,76 @@ struct Styles {
     int released_corner = 0;
 };
 
+int xterm_rgb(int index) {
+    constexpr std::array ansi{
+        0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0,
+        0x808080, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff
+    };
+    if (index < 16) return ansi[index];
+    if (index >= 232) return (8 + (index - 232) * 10) * 0x010101;
+    constexpr std::array levels{0, 95, 135, 175, 215, 255};
+    const int cube = index - 16;
+    return (levels[cube / 36] << 16) | (levels[cube / 6 % 6] << 8) | levels[cube % 6];
+}
+
+int nearest_xterm_color(int rgb) {
+    int nearest = 16;
+    int best = 3 * 256 * 256;
+    for (int index = 16; index < 256; ++index) {
+        const int color = xterm_rgb(index);
+        const int red = (rgb >> 16) - (color >> 16);
+        const int green = ((rgb >> 8) & 255) - ((color >> 8) & 255);
+        const int blue = (rgb & 255) - (color & 255);
+        const int distance = red * red + green * green + blue * blue;
+        if (distance < best) {
+            nearest = index;
+            best = distance;
+        }
+    }
+    return nearest;
+}
+
+int terminal_color(ThemeColor color, bool direct) {
+    if (!direct) return color.rgb ? nearest_xterm_color(color.value) : color.value;
+    if (!color.rgb) return color.value < 8 ? color.value : xterm_rgb(color.value);
+    // Common direct-color terminfo entries reserve 0–7 for ANSI colors.
+    return color.value == 0 ? COLOR_BLACK : std::max(8, color.value);
+}
+
+int theme_pair(short pair, int foreground, int background) {
+#ifdef NCURSES_EXT_COLORS
+    return init_extended_pair(pair, foreground, background);
+#else
+    return init_pair(pair, static_cast<short>(foreground), static_cast<short>(background));
+#endif
+}
+
 Styles palette(const Settings& settings, bool default_colors) {
     if (!has_colors() || COLOR_PAIRS < 7) return {};
     const auto& theme = settings.themes[settings.theme];
     if (COLORS >= 256) {
-        const bool inherit_background = settings.terminal_background || theme.background < 0;
-        const short background = inherit_background ? (default_colors ? -1 : COLOR_BLACK) :
-                                 theme.background;
-        init_pair(1, theme.text, background);
-        init_pair(2, theme.muted, background);
-        init_pair(3, theme.text, theme.cap);
-        init_pair(4, theme.edge, background);
-        init_pair(5, theme.ink, theme.accent);
-        init_pair(6, theme.text, theme.afterglow);
+        bool direct = false;
+#ifdef NCURSES_EXT_COLORS
+        direct = COLORS == (1 << 24);
+#endif
+        const bool inherit_background = settings.terminal_background || theme.background.value < 0;
+        const int background = inherit_background ? (default_colors ? -1 : COLOR_BLACK) :
+                               terminal_color(theme.background, direct);
+        const int text = terminal_color(theme.text, direct);
+        const int cap = terminal_color(theme.cap, direct);
+        const int accent = terminal_color(theme.accent, direct);
+        const int afterglow = terminal_color(theme.afterglow, direct);
+        theme_pair(1, text, background);
+        theme_pair(2, terminal_color(theme.muted, direct), background);
+        theme_pair(3, text, cap);
+        theme_pair(4, terminal_color(theme.edge, direct), background);
+        theme_pair(5, terminal_color(theme.ink, direct), accent);
+        theme_pair(6, text, afterglow);
         Styles styles{COLOR_PAIR(1), COLOR_PAIR(2), COLOR_PAIR(3), COLOR_PAIR(4),
                       COLOR_PAIR(5) | A_BOLD, COLOR_PAIR(6)};
-        if (COLOR_PAIRS >= 10 && init_pair(7, theme.cap, background) == OK &&
-            init_pair(8, theme.accent, background) == OK &&
-            init_pair(9, theme.afterglow, background) == OK) {
+        if (COLOR_PAIRS >= 10 && theme_pair(7, cap, background) == OK &&
+            theme_pair(8, accent, background) == OK &&
+            theme_pair(9, afterglow, background) == OK) {
             styles.cap_corner = COLOR_PAIR(7);
             styles.held_corner = COLOR_PAIR(8);
             styles.released_corner = COLOR_PAIR(9);

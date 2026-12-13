@@ -17,7 +17,7 @@ namespace kbd {
 namespace {
 
 constexpr std::string_view example_theme =
-    "# Enable with theme = paper. Colors are xterm palette indices (0–255).\n"
+    "# Enable with theme = paper. Use xterm palette indices (0–255) or #RRGGBB.\n"
     "# Use background = terminal to inherit the terminal background.\n"
     "background = 230\n"
     "cap = 223\n"
@@ -47,16 +47,18 @@ void read_file(const std::filesystem::path& path, ReadSetting apply) {
     int line_number = 0;
     while (std::getline(file, line)) {
         ++line_number;
-        const auto content = trim(std::string_view(line).substr(0, line.find('#')));
-        if (content.empty()) {
+        const auto content = trim(line);
+        if (content.empty() || content.starts_with('#')) {
             continue;
         }
         const auto equals = content.find('=');
         try {
-            if (equals == content.npos) {
+            if (equals == content.npos || content.find('#') < equals) {
                 throw std::runtime_error("Expected name = value");
             }
-            apply(trim(content.substr(0, equals)), trim(content.substr(equals + 1)));
+            auto value = trim(content.substr(equals + 1));
+            const auto comment = value.find('#', value.starts_with('#') ? 1 : 0);
+            apply(trim(content.substr(0, equals)), trim(value.substr(0, comment)));
         } catch (const std::runtime_error& error) {
             throw std::runtime_error(path.string() + ":" + std::to_string(line_number) +
                                      ": " + error.what());
@@ -75,6 +77,19 @@ int integer(std::string_view value, int min, int max) {
                                  std::to_string(max));
     }
     return result;
+}
+
+ThemeColor theme_color(std::string_view value) {
+    if (!value.starts_with('#')) return integer(value, 0, 255);
+    value.remove_prefix(1);
+    if (value.size() == 6) {
+        unsigned int rgb = 0;
+        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), rgb, 16);
+        if (error == std::errc{} && end == value.data() + value.size()) {
+            return {static_cast<int>(rgb), true};
+        }
+    }
+    throw std::runtime_error("Expected a hex color in #RRGGBB form");
 }
 
 bool boolean(std::string_view value) {
@@ -236,7 +251,7 @@ Settings load_settings(const std::filesystem::path& directory) {
                     theme.background = -1;
                     return;
                 }
-                const auto color = static_cast<short>(integer(value, 0, 255));
+                const auto color = theme_color(value);
                 if (name == "background") theme.background = color;
                 else if (name == "cap") theme.cap = color;
                 else if (name == "edge") theme.edge = color;

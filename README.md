@@ -28,7 +28,15 @@ kbd creates `~/.config/kbd/config.conf` and a sample theme the first time you op
 
 The settings menu edits the same options as `config.conf`. Use the arrow keys to change a setting and press **S** to save. Use **Tab** to see credits or **Esc** to go back. Choose **Background → terminal** to inherit your terminal’s background or **theme** to use the selected theme’s background.
 
-Custom themes are `.conf` files in `~/.config/kbd/themes/`. They use one `name = value` per line and xterm palette numbers from 0 to 255. A theme can also set `background = terminal` as its own default.
+Custom themes are `.conf` files in `~/.config/kbd/themes/`. You can mix hex colors and xterm palette numbers in the same file:
+
+```ini
+background = #28231f
+cap = 237
+accent = #ffb86c
+```
+
+Hex colors use 24-bit color when the terminal advertises it through a direct-color terminfo entry. On 256-color entries, kbd picks the closest xterm palette color. A theme can also set `background = terminal` as its own default.
 
 ## Terminals
 
