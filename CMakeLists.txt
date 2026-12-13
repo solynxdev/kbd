@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(kbd LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(CURSES_NEED_NCURSES TRUE)
+set(CURSES_NEED_WIDE TRUE)
+
+find_package(Curses REQUIRED)
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/config.conf)
+file(READ config/config.conf KBD_DEFAULT_CONFIG)
+configure_file(config/defaults.hpp.in generated/defaults.hpp @ONLY)
+
+add_executable(kbd
+    src/main.cpp
+    src/keyboard.cpp
+    src/input.cpp
+    src/menu.cpp
+    src/settings.cpp
+)
+
+target_include_directories(kbd PRIVATE
+    ${CMAKE_CURRENT_BINARY_DIR}/generated
+    ${CURSES_INCLUDE_DIRS}
+)
+
+target_link_libraries(kbd PRIVATE
+    ${CURSES_LIBRARIES}
+)

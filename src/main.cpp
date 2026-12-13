@@ -1,0 +1,512 @@
+#include "settings.hpp"
+#include "menu.hpp"
+#include "screen.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <clocale>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <iostream>
+#include <ncurses.h>
+#include <string>
+#include <unistd.h>
+
+namespace {
+
+using namespace kbd;
+using Clock = std::chrono::steady_clock;
+constexpr auto particle_time = std::chrono::milliseconds(240);
+constexpr std::string_view shortcuts = "Shift+Esc menu  ^U clear  ^Q quit";
+constexpr std::array<std::string_view, 12> function_labels{
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"
+};
+constexpr std::string_view function_positions = "1234567890-=";
+volatile std::sig_atomic_t stopping = 0;
+
+void request_stop(int) {
+    stopping = 1;
+}
+
+void help() {
+    std::cout << "Usage: kbd [--layout 60|65|75|tkl|100] [--theme NAME] [--legacy]\n"
+                 "       kbd --init-config\n"
+                 "Shift+Esc opens the menu. Ctrl+U clears text. Ctrl+Q quits.\n";
+}
+
+struct Styles {
+    int page = A_NORMAL;
+    int muted = A_NORMAL;
+    int cap = A_NORMAL;
+    int edge = A_DIM;
+    int held = A_REVERSE | A_BOLD;
+    int released = A_UNDERLINE;
+};
+
+Styles palette(const Theme& theme) {
+    if (!has_colors() || COLOR_PAIRS < 7) return {};
+    if (COLORS >= 256) {
+        init_pair(1, theme.text, theme.background);
+        init_pair(2, theme.muted, theme.background);
+        init_pair(3, theme.text, theme.cap);
+        init_pair(4, theme.muted, theme.edge);
+        init_pair(5, theme.ink, theme.accent);
+        init_pair(6, theme.text, theme.afterglow);
+        return {COLOR_PAIR(1), COLOR_PAIR(2), COLOR_PAIR(3), COLOR_PAIR(4),
+                COLOR_PAIR(5) | A_BOLD, COLOR_PAIR(6)};
+    }
+    if (theme.basic_accent >= 0 && COLORS >= 8) {
+        init_pair(3, COLOR_WHITE, COLOR_BLACK);
+        init_pair(5, COLOR_BLACK, theme.basic_accent);
+        return {A_NORMAL, A_NORMAL, COLOR_PAIR(3), A_DIM,
+                COLOR_PAIR(5) | A_BOLD, A_UNDERLINE};
+    }
+    return {};
+}
+
+wchar_t key_symbol(int code) {
+    switch (code) {
+    case KEY_LEFT: return L'←';
+    case KEY_DOWN: return L'↓';
+    case KEY_UP: return L'↑';
+    case KEY_RIGHT: return L'→';
+    case KEY_BACKSPACE: return L'⌫';
+    case '\n': return L'↵';
+    case '\t': return L'⇥';
+    case left_shift:
+    case right_shift: return L'⇧';
+    case ' ': return L'␣';
+    default: return L'\0';
+    }
+}
+
+std::string_view fit_label(const Key& key, std::string_view label, std::size_t width) {
+    if (label.size() <= width) return label;
+    if (label.size() == 3 && label.starts_with('F')) return label.substr(1);
+    switch (key.code) {
+    case KEY_HOME: return "Hm";
+    case KEY_END: return "En";
+    case KEY_PPAGE: return width >= 3 ? "PgU" : "PU";
+    case KEY_NPAGE: return width >= 3 ? "PgD" : "PD";
+    case left_ctrl: case right_ctrl: return width >= 3 ? "Ctl" : "Ct";
+    case left_super: case right_super: return width >= 3 ? "Win" : "Su";
+    default: return label.substr(0, width);
+    }
+}
+
+struct KeyState {
+    bool held = false;
+    bool afterglow = false;
+    Clock::time_point until{};
+    Clock::time_point pulse{};
+};
+
+bool pressed(const KeyState& state, Clock::time_point now) {
+    return state.held || (!state.afterglow && state.until > now);
+}
+
+struct KeyStates {
+    std::array<KeyState, 512> terminal{};
+    std::array<KeyState, 57454 - caps_lock + 1> extended{};
+
+    const KeyState& operator[](int code) const {
+        return code < 512 ? terminal[code] : extended[code - caps_lock];
+    }
+
+    KeyState& operator[](int code) {
+        return code < 512 ? terminal[code] : extended[code - caps_lock];
+    }
+
+    static bool supports(int code) {
+        return (code > 0 && code < 512) || (code >= caps_lock && code <= 57454);
+    }
+};
+
+void draw_typed(std::wstring_view text, int y, int x, int width, const Styles& styles) {
+    if (text.empty()) {
+        put(y, x, "start typing...", styles.muted);
+        return;
+    }
+    int columns = 0;
+    std::size_t start = text.size();
+    while (start > 0) {
+        const int size = std::max(0, wcwidth(text[start - 1]));
+        if (columns + size > width) break;
+        columns += size;
+        --start;
+    }
+    while (start < text.size() && wcwidth(text[start]) == 0) ++start;
+    attrset(styles.page | A_BOLD);
+    mvaddnwstr(y, x, text.data() + start, static_cast<int>(text.size() - start));
+}
+
+int status_rows(const Settings& settings) {
+    return 4 + (settings.show_text ? 2 : 0) + (settings.show_status ? 1 : 0);
+}
+
+void draw(const Layout& layout, const Settings& settings, const Styles& styles,
+          const KeyStates& states, Clock::time_point now,
+          bool releases, bool caps, bool num, std::wstring_view typed) {
+    wbkgdset(stdscr, ' ' | styles.page);
+    erase();
+    const int min_width = (layout.width * 3 + 3) / 4 + 2 * settings.padding;
+    const int min_height = layout.rows + status_rows(settings);
+    if (COLS < min_width || LINES < min_height) {
+        const int y = std::max(0, (LINES - 4) / 2);
+        const int x = std::max(0, (COLS - 32) / 2);
+        const auto size = std::to_string(COLS) + " x " + std::to_string(LINES);
+        const auto minimum = std::to_string(min_width) + " x " + std::to_string(min_height);
+        put(y, x, "Terminal too small", styles.page | A_BOLD);
+        put(y + 1, x, size + " now  /  " + minimum + " needed", styles.muted);
+        put(y + 3, x, releases ? "Shift+Esc menu   ^Q quit" : "F2 menu   ^Q quit", styles.muted);
+        refresh();
+        return;
+    }
+
+    const int left = settings.padding;
+    const int width = COLS - 2 * left;
+    const int board = 2;
+    const int board_height = LINES - status_rows(settings);
+    const int footer = board + board_height;
+    const bool unicode = settings.unicode && wcwidth(L'╭') == 1;
+    const bool fn_layer = layout.rows == 5 && settings.fn_key != 0 && states[settings.fn_key].held;
+    const bool shift = settings.shift_layer && (states[left_shift].held || states[right_shift].held);
+
+    put(0, left, "kbd", styles.page | A_BOLD);
+    const std::string header = std::string(layout.name) + " / " + settings.themes[settings.theme].name;
+    const int header_width = std::min(width - 5, static_cast<int>(header.size()));
+    put(0, left + width - header_width, std::string_view(header).substr(0, header_width), styles.muted);
+    const int column_gap = std::min(settings.key_gap, std::max(0, width * 4 / layout.width - 2));
+    const int row_gap = std::min(settings.key_gap, std::max(0, board_height / layout.rows - 1));
+    for (const auto& key : layout.keys) {
+        const int x = left + key.x * width / layout.width;
+        const int right = key.x + key.width;
+        const int key_width = left + right * width / layout.width - x -
+                              (right == layout.width ? 0 : column_gap);
+        const int y = board + key.row * board_height / layout.rows;
+        const int bottom = key.row + key.height;
+        const int height = board + bottom * board_height / layout.rows - y -
+                           (bottom == layout.rows ? 0 : row_gap);
+        const auto& state = states[key.code];
+        const auto fn_position = key.code >= 32 && key.code < 127 ?
+                                 function_positions.find(static_cast<char>(key.code)) :
+                                 function_positions.npos;
+        const auto& fn_state = layout.rows == 5 && fn_position != function_positions.npos ?
+                               states[KEY_F(static_cast<int>(fn_position) + 1)] : states[0];
+        const bool fn_output = fn_state.held || fn_state.until > now;
+        const bool down = pressed(state, now) || pressed(fn_state, now);
+        const bool locked = (key.code == caps_lock && caps) || (key.code == num_lock && num);
+        const int style = down ? styles.held : state.until > now || fn_output ? styles.released :
+                          locked ? styles.cap | A_BOLD | A_UNDERLINE : styles.cap;
+        for (int line = 0; line < height; ++line) {
+            attrset(style);
+            mvhline(y + line, x, ' ', key_width);
+        }
+        const bool rounded = unicode && settings.rounded && height >= 2 && key_width >= 3;
+        if (rounded) {
+            const int edge = down || state.until > now || fn_output ? style : styles.edge;
+            glyph(y, x, L'╭', 1, edge);
+            glyph(y, x + key_width - 1, L'╮', 1, edge);
+            glyph(y + height - 1, x, L'╰', 1, edge);
+            glyph(y + height - 1, x + key_width - 1, L'╯', 1, edge);
+            glyph(y + height - 1, x + 1, L'─', key_width - 2, edge);
+            if (height >= 3) glyph(y, x + 1, L'─', key_width - 2, edge);
+        }
+        const int label_y = y + (height - 1) / 2;
+        const bool show_function = fn_output || (fn_layer && fn_position != function_positions.npos);
+        const auto symbol = unicode && !show_function ? key_symbol(key.code) : L'\0';
+        if (symbol != L'\0' && wcwidth(symbol) == 1) {
+            glyph(label_y, x + (key_width - 1) / 2, symbol, 1, style);
+        } else {
+            const char base = key.code >= 'a' && key.code <= 'z' && settings.shift_layer ?
+                              static_cast<char>(key.code) : '\0';
+            const char shifted = shift && key.code >= '!' && key.code <= '~' ?
+                                 shifted_char(static_cast<char>(key.code)) : base;
+            const std::string_view legend = show_function ? function_labels[fn_position] :
+                shifted ? std::string_view(&shifted, 1) : key.label;
+            const auto label = fit_label(key, legend,
+                                         static_cast<std::size_t>(key_width));
+            put(label_y, x + (key_width - static_cast<int>(label.size())) / 2, label, style);
+        }
+        const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - std::max(state.pulse, fn_state.pulse));
+        if (settings.particles && age < particle_time && key_width >= 4 && height >= 2) {
+            const int distance = 1 + static_cast<int>(age.count() * (key_width / 2 - 1) /
+                                                     particle_time.count());
+            const int row = age < particle_time / 2 || height == 2 ? y + height - 1 : y;
+            const wchar_t dot = unicode ? L'·' : '.';
+            glyph(row, x + key_width / 2 - distance, dot, 1, style | A_BOLD);
+            glyph(row, x + std::min(key_width - 1, key_width / 2 + distance - 1),
+                  dot, 1, style | A_BOLD);
+        }
+    }
+    if (settings.show_text) draw_typed(typed, footer + 1, left, width, styles);
+    const int controls = footer + (settings.show_text ? 2 : 0) + 1;
+    put(controls, left, releases ? shortcuts : "F2 menu  ^U clear  ^Q quit", styles.muted);
+    if (settings.show_status) {
+        put(controls + 1, left, releases ? "press / release" : "terminal input / press only",
+            styles.muted);
+    }
+    refresh();
+}
+
+void update_text(std::wstring& typed, const Event& event) {
+    if (event.phase == Phase::release) return;
+    if (event.code == KEY_BACKSPACE) {
+        while (!typed.empty() && wcwidth(typed.back()) == 0) typed.pop_back();
+        if (!typed.empty()) typed.pop_back();
+        return;
+    }
+    if (event.text_size > 0) {
+        for (std::size_t i = 0; i < event.text_size; ++i) {
+            if (wcwidth(event.text[i]) >= 0) typed.push_back(event.text[i]);
+        }
+    } else if (!(event.flags & 62) && event.logical >= 32 && event.logical <= 0x10ffff &&
+               wcwidth(static_cast<wchar_t>(event.logical)) >= 0 &&
+               !(event.logical >= 57344 && event.logical <= 63743)) {
+        auto ch = static_cast<wchar_t>(event.logical);
+        const bool shift = (event.flags & shift_modifier) != 0;
+        if (event.enhanced && ch >= 'a' && ch <= 'z') {
+            if (shift != ((event.flags & 64) != 0)) ch = shifted_char(static_cast<char>(ch));
+        } else if (event.enhanced && shift && ch <= '~') {
+            ch = shifted_char(static_cast<char>(ch));
+        }
+        typed.push_back(ch);
+    }
+    constexpr std::size_t limit = 2048;
+    if (typed.size() > limit) typed.erase(0, typed.size() - limit);
+}
+
+int key_loop(Settings settings, const std::filesystem::path& directory) {
+    auto layout = make_layout(settings.preset, settings.fn_key);
+    auto styles = palette(settings.themes[settings.theme]);
+    KeyStates states;
+    Menu menu;
+    std::wstring typed;
+    bool releases = false;
+    const bool protocol_enabled = settings.enhanced_input;
+    bool caps = false;
+    bool num = false;
+    bool focused = true;
+    bool dirty = true;
+    auto last_draw = Clock::time_point{};
+
+    while (!stopping) {
+        const auto now = Clock::now();
+        auto wake = Clock::time_point::max();
+        bool animating = false;
+        for (const auto& key : layout.keys) {
+            if (states[key.code].until > now) wake = std::min(wake, states[key.code].until);
+            animating |= states[key.code].pulse + particle_time > now;
+        }
+        if (layout.rows == 5) {
+            for (int i = 1; i <= 12; ++i) {
+                if (states[KEY_F(i)].until > now) wake = std::min(wake, states[KEY_F(i)].until);
+                animating |= states[KEY_F(i)].pulse + particle_time > now;
+            }
+        }
+        if (dirty) {
+            if (menu.open) {
+                wbkgdset(stdscr, ' ' | styles.page);
+                erase();
+                draw_menu(menu, settings, styles.page, styles.muted, styles.held);
+                refresh();
+            } else {
+                draw(layout, settings, styles, states, now, releases, caps, num, typed);
+            }
+            last_draw = now;
+        }
+        if (settings.particles && animating && !menu.open) {
+            wake = std::min(wake, last_draw + std::chrono::microseconds(1000000 / settings.animation_fps));
+        }
+        dirty = false;
+        const int wait_ms = wake == Clock::time_point::max() ? -1 :
+            static_cast<int>(std::max(std::chrono::milliseconds::zero(),
+                        std::chrono::ceil<std::chrono::milliseconds>(wake - Clock::now())).count());
+        const auto event = read_input(wait_ms);
+        dirty = Clock::now() >= wake;
+        switch (event.type) {
+        case EventType::closed:
+            return EXIT_SUCCESS;
+        case EventType::flags:
+            releases = protocol_enabled && (event.flags & required_flags) == required_flags;
+            dirty = true;
+            continue;
+        case EventType::focus_lost:
+            focused = false;
+            states = {};
+            dirty = true;
+            continue;
+        case EventType::focus_gained:
+            focused = true;
+            continue;
+        case EventType::resize:
+        case EventType::timeout:
+            dirty = true;
+            continue;
+        case EventType::ignored:
+            continue;
+        case EventType::key:
+            break;
+        }
+
+        if (!focused) continue;
+        const bool toggle_menu = event.phase == Phase::press &&
+            ((event.code == 27 && (event.flags & 63) == shift_modifier) ||
+             (!releases && event.code == KEY_F(2)));
+        if (toggle_menu) {
+            menu.open = !menu.open;
+            states = {};
+            dirty = true;
+            continue;
+        }
+
+        if (event.phase == Phase::press) {
+            const bool ctrl = event.enhanced && (event.flags & 63) == ctrl_modifier;
+            const int command = ctrl && event.logical >= '@' && event.logical <= '~' ?
+                                event.logical & 31 : event.enhanced ? 0 : event.logical;
+            if (command == 17) return EXIT_SUCCESS;
+            if (command == 21 && !menu.open) {
+                typed.clear();
+                dirty = true;
+                continue;
+            }
+            if (menu.open) {
+                if (handle_menu(menu, settings, event, directory)) {
+                    layout = make_layout(settings.preset, settings.fn_key);
+                    styles = palette(settings.themes[settings.theme]);
+                }
+                if (!settings.show_text) typed.clear();
+                dirty = true;
+                continue;
+            }
+            if (command == 29) {
+                settings.preset = static_cast<Preset>((settings.preset + 1) % preset_names.size());
+                layout = make_layout(settings.preset, settings.fn_key);
+                dirty = true;
+            }
+            if (command == 7) {
+                settings.theme = (settings.theme + 1) % settings.themes.size();
+                styles = palette(settings.themes[settings.theme]);
+                clearok(stdscr, TRUE);
+                dirty = true;
+            }
+        }
+        if (menu.open) {
+            handle_menu(menu, settings, event, directory);
+            dirty = true;
+            continue;
+        }
+        if (releases && event.enhanced) {
+            const bool next_caps = (event.flags & 64) != 0;
+            const bool next_num = (event.flags & 128) != 0;
+            dirty |= caps != next_caps || num != next_num;
+            caps = next_caps;
+            num = next_num;
+        }
+
+        if (settings.show_text && event.phase != Phase::release) {
+            const auto previous_size = typed.size();
+            update_text(typed, event);
+            dirty |= previous_size != typed.size() || typed.size() == 2048;
+        }
+        if (!KeyStates::supports(event.code)) continue;
+        auto& state = states[event.code];
+        const bool held = releases && event.enhanced;
+        const auto time = Clock::now();
+        if (event.phase == Phase::release) {
+            if (state.held) {
+                state.held = false;
+                state.afterglow = true;
+                state.until = settings.release_effect ?
+                    time + std::chrono::milliseconds(settings.release_ms) : Clock::time_point{};
+                dirty = true;
+            }
+        } else if (held) {
+            dirty |= !state.held;
+            state.held = true;
+            state.afterglow = false;
+            state.until = {};
+        } else {
+            state.afterglow = false;
+            state.until = time + std::chrono::milliseconds(settings.flash_ms);
+            dirty = true;
+        }
+        if (settings.particles && event.phase == Phase::press) state.pulse = time;
+    }
+    return EXIT_SUCCESS;
+}
+
+}
+
+int main(int argc, char** argv) {
+    try {
+        const auto directory = config_dir();
+        if (argc == 2 && std::string_view(argv[1]) == "--init-config") {
+            init_config(directory);
+            std::cout << "Config directory " << directory.string() << '\n';
+            return EXIT_SUCCESS;
+        }
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view option = argv[i];
+            if (option == "--help" || option == "-h") {
+                help();
+                return EXIT_SUCCESS;
+            }
+        }
+        auto settings = load_settings(directory);
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view option = argv[i];
+            if (option == "--layout" && i + 1 < argc) set_layout(settings, argv[++i]);
+            else if (option == "--theme" && i + 1 < argc) set_theme(settings, argv[++i]);
+            else if (option == "--legacy") settings.enhanced_input = false;
+            else throw std::runtime_error("Invalid argument " + std::string(option));
+        }
+
+        const char* term = std::getenv("TERM");
+        if (!term || std::string_view(term).empty() || std::string_view(term) == "dumb" ||
+            !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+            throw std::runtime_error("kbd needs an interactive terminal");
+        }
+
+        std::setlocale(LC_ALL, "");
+        initscr();
+        raw();
+        noecho();
+        curs_set(0);
+        if (has_colors()) start_color();
+        refresh();
+
+        const bool enhanced = settings.enhanced_input;
+        if (enhanced) {
+            std::fputs(enable_input.data(), stdout);
+            std::fflush(stdout);
+        }
+        struct sigaction action{};
+        action.sa_handler = request_stop;
+        sigemptyset(&action.sa_mask);
+        sigaction(SIGTERM, &action, nullptr);
+        sigaction(SIGINT, &action, nullptr);
+        const auto cleanup = [enhanced] {
+            if (enhanced) {
+                std::fputs(disable_input.data(), stdout);
+                std::fflush(stdout);
+            }
+            endwin();
+        };
+        try {
+            const auto result = key_loop(std::move(settings), directory);
+            cleanup();
+            return result;
+        } catch (...) {
+            cleanup();
+            throw;
+        }
+    } catch (const std::exception& error) {
+        std::cerr << "kbd: " << error.what() << '\n';
+        return EXIT_FAILURE;
+    }
+}
