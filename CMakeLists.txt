@@ -11,6 +11,8 @@ set(CURSES_NEED_WIDE TRUE)
 
 find_package(Curses REQUIRED)
 find_package(ZLIB QUIET)
+find_package(Freetype QUIET)
+find_package(Fontconfig QUIET)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/config.conf)
 file(READ config/config.conf KBD_DEFAULT_CONFIG)
@@ -37,4 +39,9 @@ target_link_libraries(kbd PRIVATE
 if(ZLIB_FOUND)
     target_compile_definitions(kbd PRIVATE KBD_HAVE_ZLIB)
     target_link_libraries(kbd PRIVATE ZLIB::ZLIB)
+endif()
+
+if(Freetype_FOUND AND Fontconfig_FOUND)
+    target_compile_definitions(kbd PRIVATE KBD_HAVE_PIXEL_FONT)
+    target_link_libraries(kbd PRIVATE Freetype::Freetype Fontconfig::Fontconfig)
 endif()

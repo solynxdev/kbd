@@ -205,7 +205,7 @@ void save_settings(const std::filesystem::path& directory, const Settings& setti
                                   settings.corners == KeyCorners::outline ? "outline" :
                                   settings.corners == KeyCorners::stepped ? "true" : "false") << '\n'
              << "pixel_radius = " << settings.pixel_radius << '\n'
-             << "pixel_shadow = " << settings.pixel_shadow << '\n'
+             << "shadow_depth = " << settings.shadow_depth << '\n'
              << "particles = " << settings.particles << '\n'
              << "shift_layer = " << settings.shift_layer << '\n'
              << "show_text = " << settings.show_text << '\n'
@@ -290,7 +290,9 @@ Settings load_settings(const std::filesystem::path& directory) {
                 else settings.corners = boolean(value) ? KeyCorners::stepped : KeyCorners::square;
             }
             else if (name == "pixel_radius") settings.pixel_radius = integer(value, 0, max_pixel_radius);
-            else if (name == "pixel_shadow") settings.pixel_shadow = integer(value, 0, max_pixel_shadow);
+            else if (name == "shadow_depth" || name == "pixel_shadow") {
+                settings.shadow_depth = integer(value, 0, max_shadow_depth);
+            }
             else if (name == "particles") settings.particles = boolean(value);
             else if (name == "shift_layer") settings.shift_layer = boolean(value);
             else if (name == "show_text") settings.show_text = boolean(value);

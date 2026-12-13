@@ -275,7 +275,7 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         const int top = board + key.row * board_height / layout.rows;
         const int bottom = key.row + key.height;
         const int slot_height = board + bottom * board_height / layout.rows - top;
-        const int travel = slot_height > 1 ? 1 : 0;
+        const int travel = slot_height > 1 && settings.shadow_depth != 0 ? 1 : 0;
         const int spacing = bottom == layout.rows ? 0 : row_gap;
         const int height = slot_height - std::min(slot_height - 1, std::max(travel, spacing));
         const auto& state = states[key.code];
@@ -286,20 +286,16 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
                                states[KEY_F(static_cast<int>(fn_position) + 1)] : states[0];
         const bool fn_output = fn_state.held || fn_state.until > now;
         const bool down = pressed(state, now) || pressed(fn_state, now);
-        const int legend_travel = use_pixels ? (travel * settings.pixel_shadow + 50) / 100 : travel;
-        const int y = top + (down ? legend_travel : 0);
+        const int cell_offset = use_pixels ? (travel * settings.shadow_depth + 50) / 100 : travel;
+        const int y = top + (down ? cell_offset : 0);
         const bool locked = (key.code == caps_lock && caps) || (key.code == num_lock && num);
         const bool fading = state.until > now || fn_output;
         const int locked_style = locked ? A_BOLD | A_UNDERLINE : 0;
         const int style = use_pixels ?
                           (down ? styles.pixel_held_text | A_BOLD : styles.page | locked_style) :
                           (down ? styles.held : fading ? styles.released : styles.cap | locked_style);
-        if (use_pixels) {
-            const auto fill = down ? theme.accent : fading ? theme.afterglow : theme.cap;
-            pixels.add_key(x, top, key_width, height, travel, down, pixel_color(fill),
-                           pixel_color(theme.edge), settings.pixel_radius, settings.pixel_shadow);
-        } else if (!down && travel != 0) {
-            glyph(y + height, x, unicode ? L'▀' : '-', key_width, styles.edge);
+        if (!use_pixels && !down && travel != 0) {
+            glyph(y + height, x, unicode ? L'█' : '-', key_width, styles.edge);
         }
         if (!use_pixels) {
             attrset(style);
@@ -330,17 +326,29 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         const int label_y = y + (height - 1) / 2;
         const bool show_function = fn_output || (fn_layer && fn_position != function_positions.npos);
         const auto symbol = unicode && !show_function ? key_symbol(key.code) : L'\0';
-        if (symbol != L'\0' && wcwidth(symbol) == 1) {
+        const bool use_symbol = symbol != L'\0' && wcwidth(symbol) == 1 &&
+                                (!use_pixels || pixels.has_glyph(symbol));
+        const char base = key.code >= 'a' && key.code <= 'z' && settings.shift_layer ?
+                          static_cast<char>(key.code) : '\0';
+        const char shifted = shift && key.code >= '!' && key.code <= '~' ?
+                             shifted_char(static_cast<char>(key.code)) : base;
+        const std::string_view legend = show_function ? function_labels[fn_position] :
+            shifted ? std::string_view(&shifted, 1) : key.label;
+        const int label_width = outlined || (stepped && label_y == y) ? key_width - 2 : key_width;
+        const auto label = fit_label(key, legend, static_cast<std::size_t>(label_width));
+        if (use_pixels) {
+            const auto fill = down ? theme.accent : fading ? theme.afterglow : theme.cap;
+            pixels.add_key(x, top, {
+                .width = key_width, .height = height, .travel = travel,
+                .face = pixel_color(fill), .edge = pixel_color(theme.edge),
+                .ink = pixel_color(down ? theme.ink : theme.text),
+                .radius_percent = settings.pixel_radius, .shadow_percent = settings.shadow_depth,
+                .down = down, .underlined = locked,
+                .label = use_symbol ? std::wstring(1, symbol) : std::wstring(label.begin(), label.end()),
+            });
+        } else if (use_symbol) {
             glyph(label_y, x + (key_width - 1) / 2, symbol, 1, style);
         } else {
-            const char base = key.code >= 'a' && key.code <= 'z' && settings.shift_layer ?
-                              static_cast<char>(key.code) : '\0';
-            const char shifted = shift && key.code >= '!' && key.code <= '~' ?
-                                 shifted_char(static_cast<char>(key.code)) : base;
-            const std::string_view legend = show_function ? function_labels[fn_position] :
-                shifted ? std::string_view(&shifted, 1) : key.label;
-            const int label_width = outlined || (stepped && label_y == y) ? key_width - 2 : key_width;
-            const auto label = fit_label(key, legend, static_cast<std::size_t>(label_width));
             put(label_y, x + (key_width - static_cast<int>(label.size())) / 2, label, style);
         }
         const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(

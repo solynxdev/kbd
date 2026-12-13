@@ -30,9 +30,9 @@ The settings menu edits the same options as `config.conf`. Use the arrow keys to
 
 Choose **Rounded corners → outline** for btop-style Unicode borders. Short keycaps use the stepped block style when there isn’t room for a border.
 
-Choose **Rounded corners → pixels** for smooth, filled keycaps. This uses the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) when the terminal supports it. Otherwise kbd uses the stepped Unicode caps. Press **S** to save the choice as `rounded = pixels`.
+Choose **Rounded corners → pixels** for smooth, filled keycaps with centered labels that move with each cap. Pixel mode needs the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/), plus FreeType and Fontconfig at build time. Otherwise kbd uses stepped Unicode caps. Press **S** to save the choice as `rounded = pixels`.
 
-**Pixel radius** sets the corner radius as a percentage of one terminal cell’s width. **Pixel shadow** sets the base depth as a percentage of one cell’s height. A pressed cap moves down just far enough to cover the base. Set the shadow to 0% for a flat cap that changes color in place.
+**Pixel radius** sets the corner radius as a percentage of one terminal cell’s width. **Shadow depth** sets how far the cap and label descend. Pixel mode uses the exact percentage of a cell’s height. The text modes use one row for a nonzero depth. Set it to 0% for keys that highlight in place.
 
 Custom themes are `.conf` files in `~/.config/kbd/themes/`. You can mix hex colors and xterm palette numbers in the same file:
 

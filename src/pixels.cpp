@@ -3,11 +3,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
+#include <string_view>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#include <utility>
 #ifdef KBD_HAVE_ZLIB
 #include <zlib.h>
+#endif
+#ifdef KBD_HAVE_PIXEL_FONT
+#include <fontconfig/fontconfig.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
 #endif
 
 namespace kbd {
@@ -69,21 +77,149 @@ std::vector<unsigned char> raster(int width, int height, int travel, bool down,
 
 }
 
+struct Pixels::Font {
+#ifdef KBD_HAVE_PIXEL_FONT
+    FT_Library library = nullptr;
+    FT_Face face = nullptr;
+
+    ~Font() {
+        if (face) FT_Done_Face(face);
+        if (library) FT_Done_FreeType(library);
+    }
+
+    bool load() {
+        if (FT_Init_FreeType(&library)) return false;
+        using Pattern = std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)>;
+        const Pattern pattern(FcNameParse(reinterpret_cast<const FcChar8*>("monospace:scalable=true")),
+                              FcPatternDestroy);
+        if (!pattern || !FcConfigSubstitute(nullptr, pattern.get(), FcMatchPattern)) return false;
+        FcDefaultSubstitute(pattern.get());
+        FcResult result;
+        const Pattern match(FcFontMatch(nullptr, pattern.get(), &result), FcPatternDestroy);
+        FcChar8* path = nullptr;
+        if (!match || FcPatternGetString(match.get(), FC_FILE, 0, &path) != FcResultMatch) return false;
+        int index = 0;
+        FcPatternGetInteger(match.get(), FC_INDEX, 0, &index);
+        return FT_New_Face(library, reinterpret_cast<const char*>(path), index, &face) == 0;
+    }
+
+    struct Bounds {
+        int left = std::numeric_limits<int>::max();
+        int top = std::numeric_limits<int>::max();
+        int right = std::numeric_limits<int>::min();
+        int bottom = std::numeric_limits<int>::min();
+    };
+
+    template <typename Place>
+    void render_glyphs(std::wstring_view label, Place place) const {
+        int pen = 0;
+        for (const auto symbol : label) {
+            if (FT_Load_Char(face, static_cast<FT_ULong>(symbol), FT_LOAD_RENDER | FT_LOAD_NO_BITMAP)) {
+                continue;
+            }
+            const auto glyph = face->glyph;
+            const auto& bitmap = glyph->bitmap;
+            if (bitmap.width && bitmap.rows && bitmap.pixel_mode == FT_PIXEL_MODE_GRAY) {
+                place(pen + glyph->bitmap_left, -glyph->bitmap_top, bitmap);
+            }
+            pen += static_cast<int>((glyph->advance.x + 32) / 64);
+        }
+    }
+
+    void draw(std::vector<unsigned char>& pixels, int width, int height, int offset, int em,
+              const PixelCap& cap) const {
+        Bounds bounds;
+        const int max_width = std::max(1, width - std::max(2, em / 4));
+        const int max_height = std::max(1, height - 2);
+        for (; em > 0; --em) {
+            if (FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(em))) return;
+            bounds = {};
+            render_glyphs(cap.label, [&bounds](int x, int y, const FT_Bitmap& bitmap) {
+                bounds.left = std::min(bounds.left, x);
+                bounds.top = std::min(bounds.top, y);
+                bounds.right = std::max(bounds.right, x + static_cast<int>(bitmap.width));
+                bounds.bottom = std::max(bounds.bottom, y + static_cast<int>(bitmap.rows));
+            });
+            if (bounds.left == std::numeric_limits<int>::max()) return;
+            if (cap.underlined) bounds.bottom += 2;
+            if (bounds.right - bounds.left <= max_width && bounds.bottom - bounds.top <= max_height) {
+                break;
+            }
+        }
+        if (em == 0) return;
+        const int label_width = bounds.right - bounds.left;
+        const int label_height = bounds.bottom - bounds.top;
+        const int left = (width - label_width) / 2 - bounds.left;
+        const int top = offset + (height - label_height) / 2 - bounds.top;
+        const auto paint = [&](int x, int y, int coverage) {
+            if (!coverage) return;
+            const auto index = (static_cast<std::size_t>(y) * width + x) * 4;
+            const int remaining = (pixels[index + 3] * (255 - coverage) + 127) / 255;
+            const int opacity = coverage + remaining;
+            for (int channel = 0; channel < 3; ++channel) {
+                const int ink = (cap.ink >> ((2 - channel) * 8)) & 255;
+                pixels[index + channel] = static_cast<unsigned char>(
+                    (ink * coverage + pixels[index + channel] * remaining + opacity / 2) / opacity);
+            }
+            pixels[index + 3] = static_cast<unsigned char>(opacity);
+        };
+        render_glyphs(cap.label, [&](int x, int y, const FT_Bitmap& bitmap) {
+            const auto* source = bitmap.pitch < 0 ?
+                bitmap.buffer - (static_cast<int>(bitmap.rows) - 1) * bitmap.pitch : bitmap.buffer;
+            for (unsigned row = 0; row < bitmap.rows; ++row) {
+                for (unsigned col = 0; col < bitmap.width; ++col) {
+                    paint(left + x + static_cast<int>(col), top + y + static_cast<int>(row),
+                          source[col]);
+                }
+                if (row + 1 < bitmap.rows) source += bitmap.pitch;
+            }
+        });
+        if (cap.underlined) {
+            for (int x = bounds.left; x < bounds.right; ++x) {
+                paint(left + x, top + bounds.bottom - 1, 255);
+            }
+        }
+    }
+#endif
+};
+
+Pixels::Pixels() = default;
+
 Pixels::~Pixels() {
     reset();
 }
 
 void Pixels::probe() {
     if (state != GraphicsState::untested) return;
+#ifdef KBD_HAVE_PIXEL_FONT
     state = GraphicsState::probing;
     std::printf("\033_Ga=q,i=%d,s=1,v=1,f=32,t=d;AAAAAA==\033\\", graphics_probe_id);
     std::fflush(stdout);
+#else
+    state = GraphicsState::unavailable;
+#endif
+}
+
+bool Pixels::has_glyph(wchar_t symbol) const {
+#ifdef KBD_HAVE_PIXEL_FONT
+    return font && FT_Get_Char_Index(font->face, static_cast<FT_ULong>(symbol)) != 0;
+#else
+    (void)symbol;
+    return false;
+#endif
 }
 
 bool Pixels::reply(int id, bool okay) {
     if (state == GraphicsState::probing && id == graphics_probe_id) {
-        state = okay ? GraphicsState::available : GraphicsState::unavailable;
-        return okay;
+        state = GraphicsState::unavailable;
+#ifdef KBD_HAVE_PIXEL_FONT
+        if (okay) {
+            font = std::make_unique<Font>();
+            if (font->load()) state = GraphicsState::available;
+            else font.reset();
+        }
+#endif
+        return available();
     }
     if (available() && !okay && id > graphics_probe_id && id < next_id) {
         reset();
@@ -121,23 +257,24 @@ void Pixels::begin_frame(int columns, int rows) {
     }
 }
 
-void Pixels::add_key(int x, int y, int width, int height, int travel, bool down, int face, int edge,
-                     int radius_percent, int shadow_percent) {
-    const Sprite sprite{width, height, travel, face, edge, radius_percent, shadow_percent, down};
-    const auto [entry, inserted] = sprites.try_emplace(sprite, 0);
-    if (inserted) entry->second = upload(sprite);
-    frame.push_back({entry->second, x, y, width, height + travel});
+void Pixels::add_key(int x, int y, PixelCap cap) {
+    const auto [entry, inserted] = sprites.try_emplace(std::move(cap), 0);
+    if (inserted) entry->second = upload(entry->first);
+    frame.push_back({entry->second, x, y, entry->first.width, entry->first.height + entry->first.travel});
 }
 
-int Pixels::upload(const Sprite& sprite) {
-    const int width = std::min(sprite.width * cell_width, 768);
-    const int height = std::max(1, std::min(sprite.height * cell_height, 384));
-    const int travel = sprite.travel == 0 ? 0 :
-                       std::max(1, height * sprite.travel / sprite.height);
-    const int drop = (travel * sprite.shadow_percent + 50) / 100;
+int Pixels::upload(const PixelCap& cap) {
+    const int width = std::min(cap.width * cell_width, 768);
+    const int height = std::max(1, std::min(cap.height * cell_height, 384));
+    const int travel = cap.travel == 0 ? 0 : std::max(1, height * cap.travel / cap.height);
+    const int drop = (travel * cap.shadow_percent + 50) / 100;
     const double radius = std::min({width / 2.0, height / 2.0,
-                                    width * sprite.radius_percent / (100.0 * sprite.width)});
-    auto data = raster(width, height, travel, sprite.down, sprite.face, sprite.edge, radius, drop);
+                                    width * cap.radius_percent / (100.0 * cap.width)});
+    auto data = raster(width, height, travel, cap.down, cap.face, cap.edge, radius, drop);
+#ifdef KBD_HAVE_PIXEL_FONT
+    const int font_size = std::max(1, 3 * height / (4 * cap.height));
+    font->draw(data, width, height, cap.down ? drop : 0, font_size, cap);
+#endif
     const char* compression = "";
 #ifdef KBD_HAVE_ZLIB
     uLongf size = compressBound(data.size());
