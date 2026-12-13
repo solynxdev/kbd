@@ -65,6 +65,25 @@ int function_key(char end, int param) {
     return 0;
 }
 
+int ss3_key(char end) {
+    if (end >= 'p' && end <= 'y') return keypad_0 + end - 'p';
+    switch (end) {
+    case 'j': return keypad_multiply;
+    case 'k': return keypad_add;
+    case 'm': return keypad_subtract;
+    case 'n': return keypad_decimal;
+    case 'o': return keypad_divide;
+    case 'M': return keypad_enter;
+    default: return function_key(end, 1);
+    }
+}
+
+int ss3_text(char end) {
+    if (end >= 'p' && end <= 'y') return '0' + end - 'p';
+    constexpr std::string_view keypad_chars = "*+,-./";
+    return end >= 'j' && end <= 'o' ? keypad_chars[end - 'j'] : 0;
+}
+
 int physical_key(int code) {
     switch (code) {
     case 57417: return keypad_4;
@@ -101,13 +120,20 @@ Event sequence(std::string_view params, char end, bool ss3) {
     if (flags < 1 || phase < 1 || phase > 3 || primary < 0 || primary > 0x10ffff) {
         return {};
     }
-    if (end == 'R' && !ss3 && phase == 1) {
+    if (end == '~' && primary == 27 && !params.empty() && !ss3) {
+        // xterm modifyOtherKeys sends the character in the third field.
+        const int character = number(params);
+        if (character < 1 || character > 0x10ffff) return {};
+        return {EventType::key, physical_key(character), flags - 1, Phase::press, true, character};
+    }
+    if (end == 'R' && !ss3 && primary != 1) {
         return {};
     }
-    const int code = end == 'u' ? physical_key(base > 0 ? base : primary)
-                                : function_key(end, primary);
+    const int code = ss3 ? ss3_key(end) : end == 'u' ? physical_key(base > 0 ? base : primary)
+                                                   : function_key(end, primary);
+    const int logical = ss3 ? ss3_text(end) : end == 'u' ? primary : 0;
     Event event{EventType::key, code, flags - 1, static_cast<Phase>(phase),
-                end == 'u' || phase != 1 || !ss3, primary};
+                end == 'u' || phase != 1 || !ss3, logical};
     if (end == 'u') {
         while (!params.empty() && event.text_size < event.text.size()) {
             const auto value = number(field(params, ':'));
@@ -117,7 +143,11 @@ Event sequence(std::string_view params, char end, bool ss3) {
             }
         }
     }
-    return code != 0 || event.text_size != 0 ? event : Event{};
+    return code != 0 || event.text_size != 0 || logical >= 32 ? event : Event{};
+}
+
+Event text_key(int input) {
+    return {EventType::key, input < 128 ? base_key(input) : 0, 0, Phase::press, false, input};
 }
 
 }
@@ -132,27 +162,40 @@ Event read_input(int wait_ms) {
     }
     const auto input = static_cast<int>(value);
     if (status == KEY_CODE_YES) return {input == KEY_RESIZE ? EventType::resize : EventType::ignored};
-    if (input != 27) {
-        return {EventType::key, input < 128 ? base_key(input) : 0, 0, Phase::press, false, input};
-    }
+    if (input != 27) return text_key(input);
 
     timeout(35);
-    const int prefix = getch();
-    if (prefix == ERR) {
-        return {EventType::key, 27, 0, Phase::press, false, 27};
+    wint_t next = 0;
+    const int next_status = get_wch(&next);
+    if (next_status == ERR) return text_key(27);
+    if (next_status == KEY_CODE_YES) {
+        return {next == KEY_RESIZE ? EventType::resize : EventType::ignored};
     }
+    const auto prefix = static_cast<int>(next);
     if (prefix != '[' && prefix != 'O') {
-        ungetch(prefix);
-        return {EventType::key, 27, 0, Phase::press, false, 27};
+        if (prefix < 32 && prefix != '\t' && prefix != '\r' && prefix != 27) return {};
+        auto event = text_key(prefix);
+        event.flags = 2;  // Alt
+        event.enhanced = true;
+        return event;
     }
 
     std::array<char, 64> buffer{};
     std::size_t length = 0;
+    bool linux_function = false;
     for (int byte; (byte = getch()) != ERR;) {
         if (byte == KEY_RESIZE) {
             return {EventType::resize};
         }
         if (byte >= 0x40 && byte <= 0x7e) {
+            if (byte == '[' && prefix == '[' && length == 0 && !linux_function) {
+                linux_function = true;
+                continue;
+            }
+            if (linux_function) {
+                return byte >= 'A' && byte <= 'E' ?
+                    Event{EventType::key, KEY_F(1 + byte - 'A')} : Event{};
+            }
             if (length <= buffer.size()) {
                 return sequence({buffer.data(), length}, static_cast<char>(byte), prefix == 'O');
             }

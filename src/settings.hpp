@@ -32,7 +32,7 @@ struct Settings {
     bool particles = false;
     bool shift_layer = true;
     bool show_text = true;
-    bool show_status = true;
+    bool show_status = false;
     int animation_fps = 60;
     int release_ms = 90;
     int padding = 1;
@@ -43,7 +43,7 @@ struct Settings {
 };
 
 std::filesystem::path config_dir();
-void init_config(const std::filesystem::path& directory);
+void ensure_config(const std::filesystem::path& directory);
 Settings load_settings(const std::filesystem::path& directory);
 void set_layout(Settings& settings, std::string_view value);
 void set_theme(Settings& settings, std::string_view value);

@@ -53,46 +53,62 @@ std::string value(const Settings& settings, int index) {
     return std::to_string(settings.*option.number);
 }
 
+void centered(int row, std::string_view label, int style) {
+    label = label.substr(0, static_cast<std::size_t>(COLS));
+    put(row, (COLS - static_cast<int>(label.size())) / 2, label, style);
+}
+
 }
 
 void draw_menu(const Menu& menu, const Settings& settings, int page, int muted, int selected) {
     if (LINES < 7 || COLS < 24) {
-        put(0, 0, "Terminal too small", page);
-        put(1, 0, "Esc closes menu", muted);
+        const int y = std::max(0, (LINES - 2) / 2);
+        centered(y, "Terminal too small", page);
+        centered(y + 1, "Esc closes menu", muted);
         return;
     }
-    const int x = std::max(0, (COLS - 43) / 2);
-    const int header = LINES >= 15 ? 6 : 1;
-    const int y = std::max(0, (LINES - 25) / 2);
-    if (header == 6) {
-        for (std::size_t i = 0; i < logo.size(); ++i) {
-            put(y + static_cast<int>(i), x, logo[i], page | A_BOLD);
-        }
+    const int width = std::min(COLS, 34);
+    const int x = (COLS - width) / 2;
+    const int gap = LINES >= 14 ? 1 : 0;
+    const bool large_logo = LINES >= 16;
+    const int logo_rows = large_logo ? static_cast<int>(logo.size()) : 1;
+    const int header = logo_rows + gap + 1 + gap;
+    const int footer_rows = menu.credits ? 1 : 3;
+    const int total = menu.credits ? 3 : static_cast<int>(options.size());
+    const int visible = std::min(total, LINES - header - footer_rows);
+    const int y = (LINES - header - visible - footer_rows) / 2;
+    const int start = y + header;
+    const int footer = start + visible;
+    if (large_logo) {
+        for (int i = 0; i < logo_rows; ++i) centered(y + i, logo[i], page);
     } else {
-        put(y, x, "kbd", page | A_BOLD);
+        centered(y, "kbd", page);
     }
-    put(y + header, x, menu.credits ? "settings   [ credits ]" : "[ settings ]   credits", page);
-    const int start = y + header + 2;
-    const int footer = LINES - 2;
+    centered(y + logo_rows + gap, menu.credits ? "settings   [ credits ]" : "[ settings ]   credits",
+             page);
     if (menu.credits) {
-        put(start, x, "kbd by solynxdev", page);
-        put(start + 1, x, "Monkeytype and Typeflo", muted);
-        put(start + 2, x, "Built with ncurses and Kitty keyboard input", muted);
+        centered(start, "kbd by solynxdev", page);
+        centered(start + 1, "Inspired by Monkeytype", muted);
+        centered(start + 2, "Built with ncurses", muted);
+        centered(footer, "Tab switch   Esc close", muted);
     } else {
-        const int total = static_cast<int>(options.size());
-        const int visible = std::clamp(footer - start - 1, 0, total);
-        const int first = std::clamp(menu.selected - visible + 1, 0, total - visible);
+        const int first = std::clamp(menu.selected - visible / 2, 0, total - visible);
+        const int label_width = std::min(18, width - 10);
+        const int value_width = width - label_width - 4;
         for (int line = 0; line < visible; ++line) {
             const int index = first + line;
             const bool active = index == menu.selected;
             put(start + line, x, active ? ">" : " ", active ? selected : muted);
-            put(start + line, x + 2, options[index].label, active ? selected : page);
-            put(start + line, x + 22, value(settings, index), active ? selected : muted);
+            put(start + line, x + 2, options[index].label.substr(0, label_width),
+                active ? selected : page);
+            const auto setting = value(settings, index).substr(0, value_width);
+            put(start + line, x + width - static_cast<int>(setting.size()), setting,
+                active ? selected : muted);
         }
-        put(footer - 1, x, menu.message, muted);
+        centered(footer, menu.message, muted);
+        centered(footer + 1, "Arrows edit   S save", muted);
+        centered(footer + 2, "Tab switch   Esc close", muted);
     }
-    put(footer, x, "Tab switch   Esc close", muted);
-    if (!menu.credits) put(footer + 1, x, "Arrows edit   S save", muted);
 }
 
 bool handle_menu(Menu& menu, Settings& settings, const Event& event,

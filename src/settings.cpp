@@ -6,7 +6,6 @@
 #include <cerrno>
 #include <charconv>
 #include <cstdlib>
-#include <fcntl.h>
 #include <fstream>
 #include <ncurses.h>
 #include <stdexcept>
@@ -94,17 +93,16 @@ int fn_code(std::string_view value) {
 }
 
 void create_file(const std::filesystem::path& path, std::string_view contents) {
-    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (fd == -1) {
-        if (errno == EEXIST) return;
-        throw std::system_error(errno, std::generic_category(), path.string());
-    }
+    if (std::filesystem::exists(path)) return;
+    auto temporary = (path.parent_path() / ".kbd-XXXXXX").string();
+    const int fd = mkstemp(temporary.data());
+    if (fd < 0) throw std::system_error(errno, std::generic_category(), path.string());
     while (!contents.empty()) {
         const auto count = write(fd, contents.data(), contents.size());
         if (count < 0 && errno == EINTR) continue;
         if (count <= 0) {
             const auto error = count < 0 ? errno : EIO;
-            unlink(path.c_str());
+            unlink(temporary.c_str());
             close(fd);
             throw std::system_error(error, std::generic_category(), path.string());
         }
@@ -112,7 +110,13 @@ void create_file(const std::filesystem::path& path, std::string_view contents) {
     }
     if (close(fd) != 0) {
         const auto error = errno;
-        unlink(path.c_str());
+        unlink(temporary.c_str());
+        throw std::system_error(error, std::generic_category(), path.string());
+    }
+    const int result = link(temporary.c_str(), path.c_str());
+    const int error = errno;
+    unlink(temporary.c_str());
+    if (result != 0 && error != EEXIST) {
         throw std::system_error(error, std::generic_category(), path.string());
     }
 }
@@ -127,10 +131,8 @@ std::filesystem::path config_dir() {
     return {};
 }
 
-void init_config(const std::filesystem::path& directory) {
-    if (directory.empty()) {
-        throw std::runtime_error("Set HOME or XDG_CONFIG_HOME to initialize config");
-    }
+void ensure_config(const std::filesystem::path& directory) {
+    if (directory.empty() || std::filesystem::exists(directory / "config.conf")) return;
     std::filesystem::create_directories(directory / "themes");
     create_file(directory / "themes/paper.conf", example_theme);
     create_file(directory / "config.conf", default_config);

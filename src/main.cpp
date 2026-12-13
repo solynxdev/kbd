@@ -20,7 +20,6 @@ namespace {
 using namespace kbd;
 using Clock = std::chrono::steady_clock;
 constexpr auto particle_time = std::chrono::milliseconds(240);
-constexpr std::string_view shortcuts = "Shift+Esc menu  ^U clear  ^Q quit";
 constexpr std::array<std::string_view, 12> function_labels{
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"
 };
@@ -33,7 +32,6 @@ void request_stop(int) {
 
 void help() {
     std::cout << "Usage: kbd [--layout 60|65|75|tkl|100] [--theme NAME] [--legacy]\n"
-                 "       kbd --init-config\n"
                  "Shift+Esc opens the menu. Ctrl+U clears text. Ctrl+Q quits.\n";
 }
 
@@ -145,7 +143,7 @@ void draw_typed(std::wstring_view text, int y, int x, int width, const Styles& s
 }
 
 int status_rows(const Settings& settings) {
-    return 4 + (settings.show_text ? 2 : 0) + (settings.show_status ? 1 : 0);
+    return 3 + (settings.show_text ? 2 : 0) + (settings.show_status ? 1 : 0);
 }
 
 void draw(const Layout& layout, const Settings& settings, const Styles& styles,
@@ -176,10 +174,10 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
     const bool fn_layer = layout.rows == 5 && settings.fn_key != 0 && states[settings.fn_key].held;
     const bool shift = settings.shift_layer && (states[left_shift].held || states[right_shift].held);
 
-    put(0, left, "kbd", styles.page | A_BOLD);
-    const std::string header = std::string(layout.name) + " / " + settings.themes[settings.theme].name;
-    const int header_width = std::min(width - 5, static_cast<int>(header.size()));
-    put(0, left + width - header_width, std::string_view(header).substr(0, header_width), styles.muted);
+    const auto header = "kbd  " + std::string(layout.name);
+    const std::string_view menu_hint = releases ? "Shift+Esc menu" : "F2 menu";
+    put(0, left, header, styles.page);
+    put(0, left + width - static_cast<int>(menu_hint.size()), menu_hint, styles.muted);
     const int column_gap = std::min(settings.key_gap, std::max(0, width * 4 / layout.width - 2));
     const int row_gap = std::min(settings.key_gap, std::max(0, board_height / layout.rows - 1));
     for (const auto& key : layout.keys) {
@@ -246,11 +244,10 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         }
     }
     if (settings.show_text) draw_typed(typed, footer + 1, left, width, styles);
-    const int controls = footer + (settings.show_text ? 2 : 0) + 1;
-    put(controls, left, releases ? shortcuts : "F2 menu  ^U clear  ^Q quit", styles.muted);
     if (settings.show_status) {
-        put(controls + 1, left, releases ? "press / release" : "terminal input / press only",
-            styles.muted);
+        const std::string_view status = releases ? "press / release" : "press only";
+        put(footer + (settings.show_text ? 2 : 0), left + width - static_cast<int>(status.size()),
+            status, styles.muted);
     }
     refresh();
 }
@@ -358,7 +355,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
         if (!focused) continue;
         const bool toggle_menu = event.phase == Phase::press &&
             ((event.code == 27 && (event.flags & 63) == shift_modifier) ||
-             (!releases && event.code == KEY_F(2)));
+             (!releases && event.code == KEY_F(2) && (event.flags & 63) == 0));
         if (toggle_menu) {
             menu.open = !menu.open;
             states = {};
@@ -446,12 +443,6 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
 
 int main(int argc, char** argv) {
     try {
-        const auto directory = config_dir();
-        if (argc == 2 && std::string_view(argv[1]) == "--init-config") {
-            init_config(directory);
-            std::cout << "Config directory " << directory.string() << '\n';
-            return EXIT_SUCCESS;
-        }
         for (int i = 1; i < argc; ++i) {
             const std::string_view option = argv[i];
             if (option == "--help" || option == "-h") {
@@ -459,6 +450,14 @@ int main(int argc, char** argv) {
                 return EXIT_SUCCESS;
             }
         }
+        const char* term = std::getenv("TERM");
+        if (!term || std::string_view(term).empty() || std::string_view(term) == "dumb" ||
+            !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+            throw std::runtime_error("kbd needs an interactive terminal");
+        }
+
+        const auto directory = config_dir();
+        ensure_config(directory);
         auto settings = load_settings(directory);
         for (int i = 1; i < argc; ++i) {
             const std::string_view option = argv[i];
@@ -466,12 +465,6 @@ int main(int argc, char** argv) {
             else if (option == "--theme" && i + 1 < argc) set_theme(settings, argv[++i]);
             else if (option == "--legacy") settings.enhanced_input = false;
             else throw std::runtime_error("Invalid argument " + std::string(option));
-        }
-
-        const char* term = std::getenv("TERM");
-        if (!term || std::string_view(term).empty() || std::string_view(term) == "dumb" ||
-            !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
-            throw std::runtime_error("kbd needs an interactive terminal");
         }
 
         std::setlocale(LC_ALL, "");
@@ -483,20 +476,18 @@ int main(int argc, char** argv) {
         refresh();
 
         const bool enhanced = settings.enhanced_input;
-        if (enhanced) {
-            std::fputs(enable_input.data(), stdout);
-            std::fflush(stdout);
-        }
+        if (enhanced) std::fputs(enable_input.data(), stdout);
+        std::fputs(enable_focus.data(), stdout);
+        std::fflush(stdout);
         struct sigaction action{};
         action.sa_handler = request_stop;
         sigemptyset(&action.sa_mask);
         sigaction(SIGTERM, &action, nullptr);
         sigaction(SIGINT, &action, nullptr);
         const auto cleanup = [enhanced] {
-            if (enhanced) {
-                std::fputs(disable_input.data(), stdout);
-                std::fflush(stdout);
-            }
+            std::fputs(disable_focus.data(), stdout);
+            if (enhanced) std::fputs(disable_input.data(), stdout);
+            std::fflush(stdout);
             endwin();
         };
         try {

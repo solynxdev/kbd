@@ -32,8 +32,10 @@ struct Event {
 inline constexpr int shift_modifier = 1;
 inline constexpr int ctrl_modifier = 4;
 inline constexpr int required_flags = 10;
-inline constexpr std::string_view enable_input = "\033[>31u\033[?u\033[?1004h";
-inline constexpr std::string_view disable_input = "\033[?1004l\033[<1u";
+inline constexpr std::string_view enable_input = "\033[>31u\033[?u";
+inline constexpr std::string_view disable_input = "\033[<1u";
+inline constexpr std::string_view enable_focus = "\033[?1004h";
+inline constexpr std::string_view disable_focus = "\033[?1004l";
 
 Event read_input(int wait_ms);
 char shifted_char(char key);
