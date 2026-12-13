@@ -16,7 +16,7 @@ enum KeyCode {
 };
 
 enum class Phase { press = 1, repeat, release };
-enum class EventType { ignored, key, flags, focus_gained, focus_lost, resize, timeout, closed };
+enum class EventType { ignored, key, flags, graphics, focus_gained, focus_lost, resize, timeout, closed };
 
 struct Event {
     EventType type = EventType::ignored;

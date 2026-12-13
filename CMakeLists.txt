@@ -10,6 +10,7 @@ set(CURSES_NEED_NCURSES TRUE)
 set(CURSES_NEED_WIDE TRUE)
 
 find_package(Curses REQUIRED)
+find_package(ZLIB QUIET)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/config.conf)
 file(READ config/config.conf KBD_DEFAULT_CONFIG)
@@ -20,6 +21,7 @@ add_executable(kbd
     src/keyboard.cpp
     src/input.cpp
     src/menu.cpp
+    src/pixels.cpp
     src/settings.cpp
 )
 
@@ -31,3 +33,8 @@ target_include_directories(kbd PRIVATE
 target_link_libraries(kbd PRIVATE
     ${CURSES_LIBRARIES}
 )
+
+if(ZLIB_FOUND)
+    target_compile_definitions(kbd PRIVATE KBD_HAVE_ZLIB)
+    target_link_libraries(kbd PRIVATE ZLIB::ZLIB)
+endif()

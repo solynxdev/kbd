@@ -150,6 +150,27 @@ Event text_key(int input) {
     return {EventType::key, input < 128 ? base_key(input) : 0, 0, Phase::press, false, input};
 }
 
+Event graphics_reply() {
+    std::array<char, 128> message{};
+    std::size_t length = 0;
+    for (int value; (value = getch()) != ERR;) {
+        if (value == KEY_RESIZE) return {EventType::resize};
+        if (value == 27) {
+            if (getch() != '\\') return {};
+            const std::string_view response(message.data(), length);
+            if (!response.starts_with("Gi=")) return {};
+            const auto header_end = response.find(';');
+            if (header_end == response.npos) return {};
+            auto header = response.substr(3, header_end - 3);
+            const int id = number(field(header, ','));
+            if (id <= 0) return {};
+            return {EventType::graphics, id, response.substr(header_end + 1) == "OK"};
+        }
+        if (length < message.size()) message[length++] = static_cast<char>(value);
+    }
+    return {};
+}
+
 }
 
 Event read_input(int wait_ms) {
@@ -172,6 +193,7 @@ Event read_input(int wait_ms) {
         return {next == KEY_RESIZE ? EventType::resize : EventType::ignored};
     }
     const auto prefix = static_cast<int>(next);
+    if (prefix == '_') return graphics_reply();
     if (prefix != '[' && prefix != 'O') {
         if (prefix < 32 && prefix != '\t' && prefix != '\r' && prefix != 27) return {};
         auto event = text_key(prefix);

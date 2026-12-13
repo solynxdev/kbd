@@ -14,7 +14,7 @@ constexpr std::array logo{
     R"(|_|\_\|_.__/ \__,_|)"
 };
 
-constexpr std::array<std::string_view, 3> corner_names{"off", "stepped", "outline"};
+constexpr std::array<std::string_view, 4> corner_names{"off", "stepped", "outline", "pixels"};
 
 struct Option {
     std::string_view label;

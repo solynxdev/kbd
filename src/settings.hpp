@@ -9,7 +9,7 @@
 
 namespace kbd {
 
-enum class KeyCorners { square, stepped, outline };
+enum class KeyCorners { square, stepped, outline, pixels };
 
 struct ThemeColor {
     int value;

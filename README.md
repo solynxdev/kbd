@@ -30,6 +30,8 @@ The settings menu edits the same options as `config.conf`. Use the arrow keys to
 
 Choose **Rounded corners → outline** for btop-style Unicode borders. Short keycaps use the stepped block style when there isn’t room for a border.
 
+Choose **Rounded corners → pixels** for smooth, filled keycaps. This uses the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) when the terminal supports it. Otherwise kbd uses the stepped Unicode caps. Press **S** to save the choice as `rounded = pixels`.
+
 Custom themes are `.conf` files in `~/.config/kbd/themes/`. You can mix hex colors and xterm palette numbers in the same file:
 
 ```ini

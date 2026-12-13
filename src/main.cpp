@@ -1,5 +1,6 @@
 #include "settings.hpp"
 #include "menu.hpp"
+#include "pixels.hpp"
 #include "screen.hpp"
 
 #include <algorithm>
@@ -45,6 +46,7 @@ struct Styles {
     int cap_corner = 0;
     int held_corner = 0;
     int released_corner = 0;
+    int pixel_held_text = 0;
 };
 
 int xterm_rgb(int index) {
@@ -120,6 +122,9 @@ Styles palette(const Settings& settings, bool default_colors) {
             styles.cap_corner = COLOR_PAIR(7);
             styles.held_corner = COLOR_PAIR(8);
             styles.released_corner = COLOR_PAIR(9);
+        }
+        if (COLOR_PAIRS >= 11 && theme_pair(10, terminal_color(theme.ink, direct), background) == OK) {
+            styles.pixel_held_text = COLOR_PAIR(10);
         }
         return styles;
     }
@@ -212,9 +217,16 @@ int status_rows(const Settings& settings) {
     return 3 + (settings.show_text ? 2 : 0) + (settings.show_status ? 1 : 0);
 }
 
+int pixel_color(ThemeColor color) {
+    return color.rgb ? color.value : xterm_rgb(color.value);
+}
+
 void draw(const Layout& layout, const Settings& settings, const Styles& styles,
           const KeyStates& states, Clock::time_point now,
-          bool releases, bool caps, bool num, std::wstring_view typed) {
+          bool releases, bool caps, bool num, std::wstring_view typed, Pixels& pixels) {
+    const bool use_pixels = settings.corners == KeyCorners::pixels && pixels.available() &&
+                            styles.pixel_held_text != 0;
+    if (use_pixels) pixels.begin_frame(COLS, LINES);
     wbkgdset(stdscr, ' ' | styles.page);
     erase();
     const int min_width = (layout.width * 3 + 3) / 4 + 2 * settings.padding;
@@ -228,6 +240,7 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         put(y + 1, x, size + " now  /  " + minimum + " needed", styles.muted);
         put(y + 3, x, releases ? "Shift+Esc menu   ^Q quit" : "F2 menu   ^Q quit", styles.muted);
         refresh();
+        if (use_pixels) pixels.present();
         return;
     }
 
@@ -246,6 +259,7 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
                              std::ranges::all_of(stepped_corners, single_cell);
     const bool fn_layer = layout.rows == 5 && settings.fn_key != 0 && states[settings.fn_key].held;
     const bool shift = settings.shift_layer && (states[left_shift].held || states[right_shift].held);
+    const auto& theme = settings.themes[settings.theme];
 
     const auto header = "kbd  " + std::string(layout.name);
     const std::string_view menu_hint = releases ? "Shift+Esc menu" : "F2 menu";
@@ -275,19 +289,25 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         const int y = top + (down ? travel : 0);
         const bool locked = (key.code == caps_lock && caps) || (key.code == num_lock && num);
         const bool fading = state.until > now || fn_output;
-        const int style = down ? styles.held : fading ? styles.released :
-                          locked ? styles.cap | A_BOLD | A_UNDERLINE : styles.cap;
-        if (!down && travel != 0) {
+        const int locked_style = locked ? A_BOLD | A_UNDERLINE : 0;
+        const int style = use_pixels ?
+                          (down ? styles.pixel_held_text | A_BOLD : styles.page | locked_style) :
+                          (down ? styles.held : fading ? styles.released : styles.cap | locked_style);
+        if (use_pixels) {
+            const auto fill = down ? theme.accent : fading ? theme.afterglow : theme.cap;
+            pixels.add_key(x, top, key_width, height, travel, down, pixel_color(fill),
+                           pixel_color(theme.edge));
+        } else if (!down && travel != 0) {
             glyph(y + height, x, unicode ? L'▀' : '-', key_width, styles.edge);
         }
-        for (int line = 0; line < height; ++line) {
+        if (!use_pixels) {
             attrset(style);
-            mvhline(y + line, x, ' ', key_width);
+            for (int line = 0; line < height; ++line) mvhline(y + line, x, ' ', key_width);
         }
         const int corner = down ? styles.held_corner : fading ? styles.released_corner :
                            styles.cap_corner;
         const bool outlined = use_outline && height >= 3 && key_width >= 4;
-        const bool stepped = cut_corners && corner != 0 && height >= 2 && key_width >= 4;
+        const bool stepped = !use_pixels && cut_corners && corner != 0 && height >= 2 && key_width >= 4;
         if (outlined) {
             const int border = down && styles.held_corner ? styles.held_corner : styles.muted;
             glyph(y, x, L'╭', 1, border);
@@ -342,7 +362,10 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         put(footer + (settings.show_text ? 2 : 0), left + width - static_cast<int>(status.size()),
             status, styles.muted);
     }
+    // ncurses writes outside stdout's buffer. Finish any image upload first.
+    if (use_pixels) std::fflush(stdout);
     refresh();
+    if (use_pixels) pixels.present();
 }
 
 void update_text(std::wstring& typed, const Event& event) {
@@ -376,6 +399,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
     auto layout = make_layout(settings.preset, settings.fn_key);
     auto styles = palette(settings, default_colors);
     KeyStates states;
+    Pixels pixels;
     Menu menu;
     std::wstring typed;
     bool releases = false;
@@ -407,7 +431,8 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
                 draw_menu(menu, settings, styles.page, styles.muted, styles.held);
                 refresh();
             } else {
-                draw(layout, settings, styles, states, now, releases, caps, num, typed);
+                if (settings.corners == KeyCorners::pixels) pixels.probe();
+                draw(layout, settings, styles, states, now, releases, caps, num, typed, pixels);
             }
             last_draw = now;
         }
@@ -427,6 +452,9 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
             releases = protocol_enabled && (event.flags & required_flags) == required_flags;
             dirty = true;
             continue;
+        case EventType::graphics:
+            dirty |= pixels.reply(event.code, event.flags != 0);
+            continue;
         case EventType::focus_lost:
             focused = false;
             states = {};
@@ -436,6 +464,9 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
             focused = true;
             continue;
         case EventType::resize:
+            pixels.reset();
+            dirty = true;
+            continue;
         case EventType::timeout:
             dirty = true;
             continue;
@@ -451,6 +482,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
              (!releases && event.code == KEY_F(2) && (event.flags & 63) == 0));
         if (toggle_menu) {
             menu.open = !menu.open;
+            if (menu.open) pixels.reset();
             states = {};
             dirty = true;
             continue;
@@ -476,11 +508,13 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
                 continue;
             }
             if (command == 29) {
+                pixels.reset();
                 settings.preset = static_cast<Preset>((settings.preset + 1) % preset_names.size());
                 layout = make_layout(settings.preset, settings.fn_key);
                 dirty = true;
             }
             if (command == 7) {
+                pixels.reset();
                 settings.theme = (settings.theme + 1) % settings.themes.size();
                 styles = palette(settings, default_colors);
                 clearok(stdscr, TRUE);
