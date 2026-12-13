@@ -168,7 +168,7 @@ struct Pixels::Font {
     void draw(std::vector<unsigned char>& pixels, int width, int height, int em,
               const PixelCap& cap) const {
         Bounds bounds;
-        const int max_width = std::max(1, width - std::max(2, em / 4));
+        const int max_width = std::max(1, width - std::max(2, width / 10));
         const int max_height = std::max(1, height - 2);
         for (; em > 0; --em) {
             if (FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(em))) return;
@@ -375,7 +375,9 @@ void Pixels::add_key(int x, int y, PixelCap cap, int edge, int shadow_percent, b
               frame_time - motion.started < std::chrono::milliseconds(animation_ms);
 
     const int shadow = depth > 0 ?
-        texture({cap.width, cap.height, edge, edge, cap.radius_percent, false, {}}) : 0;
+        texture({.width = cap.width, .height = cap.height, .face = edge, .ink = edge,
+                 .radius_percent = cap.radius_percent, .font_percent = 0, .font_columns = 0,
+                 .font_rows = 0, .underlined = false, .label = {}}) : 0;
     frame.push_back({shadow, x, y + depth / placement_cell_height, cap.width, cap.height,
                      depth % placement_cell_height, -12});
     const int width = cap.width;
@@ -391,8 +393,12 @@ void Pixels::upload(const PixelCap& cap, int id) {
                                     width * cap.radius_percent / (100.0 * cap.width)});
     auto data = raster(width, height, cap.face, radius);
 #ifdef KBD_HAVE_PIXEL_FONT
-    const int font_size = std::max(1, 3 * height / (4 * cap.height));
-    if (!cap.label.empty()) font->draw(data, width, height, font_size, cap);
+    if (!cap.label.empty()) {
+        const int reference = std::min(cap.font_columns * cell_width, cap.font_rows * cell_height);
+        const int font_size = std::clamp(reference * cap.font_percent / 100, 1,
+                                         2 * std::min(width, height));
+        font->draw(data, width, height, font_size, cap);
+    }
 #endif
     const char* compression = "";
 #ifdef KBD_HAVE_ZLIB

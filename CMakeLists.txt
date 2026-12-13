@@ -25,6 +25,7 @@ add_executable(kbd
     src/menu.cpp
     src/pixels.cpp
     src/settings.cpp
+    src/typing.cpp
 )
 
 target_include_directories(kbd PRIVATE

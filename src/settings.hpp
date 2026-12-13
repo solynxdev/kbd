@@ -3,6 +3,7 @@
 #include "input.hpp"
 #include "keyboard.hpp"
 
+#include <array>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,9 +11,13 @@
 namespace kbd {
 
 enum class KeyCorners { square, stepped, outline, pixels };
+enum class TypingCursor { off, block, underline, bar };
+inline constexpr std::array<std::string_view, 4> typing_cursor_names{"off", "block", "underline", "bar"};
 inline constexpr int max_pixel_radius = 200;
 inline constexpr int max_shadow_depth = 100;
 inline constexpr int max_pixel_motion = 500;
+inline constexpr int min_pixel_font_size = 25;
+inline constexpr int max_pixel_font_size = 200;
 
 struct ThemeColor {
     int value;
@@ -46,9 +51,11 @@ struct Settings {
     int shadow_depth = 33;
     int pixel_motion_ms = 90;
     std::string pixel_font = "auto";
-    bool particles = false;
+    int pixel_font_size = 75;
     bool shift_layer = true;
     bool show_text = true;
+    TypingCursor typing_cursor = TypingCursor::bar;
+    bool cursor_blink = false;
     bool show_status = false;
     int animation_fps = 60;
     int release_ms = 90;

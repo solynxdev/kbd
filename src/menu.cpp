@@ -28,6 +28,7 @@ struct Option {
     bool corners = false;
     std::string_view suffix{};
     bool font_choice = false;
+    bool cursor_choice = false;
 };
 
 constexpr std::array options{
@@ -43,13 +44,16 @@ constexpr std::array options{
     Option{.label = "Pixel motion", .number = &Settings::pixel_motion_ms,
            .high = max_pixel_motion, .step = 10, .suffix = " ms"},
     Option{.label = "Pixel font", .font_choice = true},
+    Option{.label = "Pixel font size", .number = &Settings::pixel_font_size, .low = min_pixel_font_size,
+           .high = max_pixel_font_size, .step = 5, .suffix = "%"},
     Option{"Release effect", &Settings::release_effect},
     Option{"Release time", nullptr, &Settings::release_ms, 20, 500, 10},
-    Option{"Particles", &Settings::particles},
     Option{"Animation fps", nullptr, &Settings::animation_fps, 15, 120, 5},
     Option{"Outer padding", nullptr, &Settings::padding, 0, 8},
     Option{"Key spacing", nullptr, &Settings::key_gap, 0, 4},
     Option{"Typed text", &Settings::show_text},
+    Option{.label = "Typing cursor", .cursor_choice = true},
+    Option{"Cursor blink", &Settings::cursor_blink},
     Option{"Status line", &Settings::show_status},
     Option{"Input (restart)", &Settings::enhanced_input},
     Option{"Legacy flash", nullptr, &Settings::flash_ms, 30, 500, 10}
@@ -66,6 +70,7 @@ std::string value(const Settings& settings, int index) {
     const auto& option = options[index];
     if (option.corners) return std::string(corner_names[static_cast<int>(settings.corners)]);
     if (option.font_choice) return settings.pixel_font == "auto" ? "Auto" : settings.pixel_font;
+    if (option.cursor_choice) return std::string(typing_cursor_names[static_cast<int>(settings.typing_cursor)]);
     if (option.toggle == &Settings::terminal_background) {
         return settings.terminal_background ? "terminal" : "theme";
     }
@@ -213,6 +218,10 @@ bool handle_menu(Menu& menu, Settings& settings, const Event& event,
             const int index = found == fonts.end() ? (step < 0 ? 0 : -1) :
                               static_cast<int>(found - fonts.begin());
             settings.pixel_font = fonts[(index + step + size) % size];
+        } else if (option.cursor_choice) {
+            const int size = static_cast<int>(typing_cursor_names.size());
+            settings.typing_cursor = static_cast<TypingCursor>(
+                (static_cast<int>(settings.typing_cursor) + step + size) % size);
         } else if (option.corners) {
             const int size = static_cast<int>(corner_names.size());
             settings.corners = static_cast<KeyCorners>((static_cast<int>(settings.corners) + step + size) % size);

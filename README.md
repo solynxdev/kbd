@@ -21,12 +21,18 @@ kbd creates `~/.config/kbd/config.conf` and a sample theme the first time you op
 | Key | Action |
 | --- | --- |
 | Shift+Esc | Open settings |
+| Left / Right | Move the typing cursor |
+| Home / End | Move to the start or end of the line |
+| Backspace / Delete | Delete before or after the cursor |
+| Ctrl+Left / Ctrl+Right | Move by word |
 | Ctrl+U | Clear what you’ve typed |
 | Ctrl+] | Change layout |
 | Ctrl+G | Change theme |
 | Ctrl+Q | Quit |
 
 The settings menu edits the same options as `config.conf`. Use the arrow keys to change a setting and press **S** to save. Use **Tab** to see credits or **Esc** to go back. Choose **Background → terminal** to inherit your terminal’s background or **theme** to use the selected theme’s background.
+
+**Typing cursor** offers a bar, block, underline, or no cursor. Use **Cursor blink** to turn blinking on or off. Cursor shapes depend on the terminal’s support.
 
 Choose **Rounded corners → outline** for btop-style Unicode borders. Short keycaps use the stepped block style when there isn’t room for a border.
 
@@ -37,6 +43,8 @@ Choose **Rounded corners → pixels** for smooth, filled keycaps with centered l
 **Pixel motion** sets the press and release duration, from 0 ms for instant motion to 500 ms. **Animation fps** controls how often the cap position updates.
 
 **Pixel font** defaults to **Auto**. It uses Kitty’s active font when Kitty reports it and that face is installed, and otherwise uses the system monospace font. Use the arrows to pick an installed monospace family and **S** to save it. You can also set `pixel_font` in `config.conf`. The `KBD_PIXEL_FONT` environment override still works when the setting is **Auto**.
+
+**Pixel font size** is relative to a standard keycap and defaults to 75%. Labels scale as the terminal resizes, stay centered, and shrink to fit on narrow caps.
 
 Custom themes are `.conf` files in `~/.config/kbd/themes/`. You can mix hex colors and xterm palette numbers in the same file:
 

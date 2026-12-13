@@ -23,6 +23,9 @@ struct PixelCap {
     int face;
     int ink;
     int radius_percent;
+    int font_percent;
+    int font_columns;
+    int font_rows;
     bool underlined;
     std::wstring label;
     auto operator<=>(const PixelCap&) const = default;
