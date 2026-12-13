@@ -237,8 +237,13 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
     const int board_height = LINES - status_rows(settings);
     const int footer = board + board_height;
     const bool unicode = settings.unicode && wcwidth(L'▀') == 1;
-    const bool cut_corners = unicode && settings.rounded && wcwidth(L'▟') == 1 &&
-                             wcwidth(L'▙') == 1 && wcwidth(L'▜') == 1 && wcwidth(L'▛') == 1;
+    constexpr std::array stepped_corners{L'▟', L'▙', L'▜', L'▛'};
+    constexpr std::array outline_glyphs{L'╭', L'╮', L'╰', L'╯', L'─', L'│'};
+    const auto single_cell = [](wchar_t symbol) { return wcwidth(symbol) == 1; };
+    const bool use_outline = unicode && settings.corners == KeyCorners::outline &&
+                             std::ranges::all_of(outline_glyphs, single_cell);
+    const bool cut_corners = unicode && settings.corners != KeyCorners::square &&
+                             std::ranges::all_of(stepped_corners, single_cell);
     const bool fn_layer = layout.rows == 5 && settings.fn_key != 0 && states[settings.fn_key].held;
     const bool shift = settings.shift_layer && (states[left_shift].held || states[right_shift].held);
 
@@ -281,12 +286,25 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         }
         const int corner = down ? styles.held_corner : fading ? styles.released_corner :
                            styles.cap_corner;
-        const bool rounded = cut_corners && corner != 0 && height >= 2 && key_width >= 4;
-        if (rounded) {
-            glyph(y, x, L'▟', 1, corner);
-            glyph(y, x + key_width - 1, L'▙', 1, corner);
-            glyph(y + height - 1, x, L'▜', 1, corner);
-            glyph(y + height - 1, x + key_width - 1, L'▛', 1, corner);
+        const bool outlined = use_outline && height >= 3 && key_width >= 4;
+        const bool stepped = cut_corners && corner != 0 && height >= 2 && key_width >= 4;
+        if (outlined) {
+            const int border = down && styles.held_corner ? styles.held_corner : styles.muted;
+            glyph(y, x, L'╭', 1, border);
+            glyph(y, x + key_width - 1, L'╮', 1, border);
+            glyph(y + height - 1, x, L'╰', 1, border);
+            glyph(y + height - 1, x + key_width - 1, L'╯', 1, border);
+            glyph(y, x + 1, L'─', key_width - 2, border);
+            glyph(y + height - 1, x + 1, L'─', key_width - 2, border);
+            for (int line = 1; line < height - 1; ++line) {
+                glyph(y + line, x, L'│', 1, border);
+                glyph(y + line, x + key_width - 1, L'│', 1, border);
+            }
+        } else if (stepped) {
+            glyph(y, x, stepped_corners[0], 1, corner);
+            glyph(y, x + key_width - 1, stepped_corners[1], 1, corner);
+            glyph(y + height - 1, x, stepped_corners[2], 1, corner);
+            glyph(y + height - 1, x + key_width - 1, stepped_corners[3], 1, corner);
         }
         const int label_y = y + (height - 1) / 2;
         const bool show_function = fn_output || (fn_layer && fn_position != function_positions.npos);
@@ -300,16 +318,18 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
                                  shifted_char(static_cast<char>(key.code)) : base;
             const std::string_view legend = show_function ? function_labels[fn_position] :
                 shifted ? std::string_view(&shifted, 1) : key.label;
-            const int label_width = rounded && label_y == y ? key_width - 2 : key_width;
+            const int label_width = outlined || (stepped && label_y == y) ? key_width - 2 : key_width;
             const auto label = fit_label(key, legend, static_cast<std::size_t>(label_width));
             put(label_y, x + (key_width - static_cast<int>(label.size())) / 2, label, style);
         }
         const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
             now - std::max(state.pulse, fn_state.pulse));
-        if (settings.particles && age < particle_time && key_width >= 4 && height >= 2) {
+        if (settings.particles && age < particle_time && key_width >= 4 &&
+            height >= (outlined ? 4 : 2)) {
             const int distance = 1 + static_cast<int>(age.count() * (key_width / 2 - 1) /
                                                      particle_time.count());
-            const int row = age < particle_time / 2 || height == 2 ? y + height - 1 : y;
+            const int row = outlined ? y + height - 2 :
+                            age < particle_time / 2 || height == 2 ? y + height - 1 : y;
             const wchar_t dot = unicode ? L'·' : '.';
             glyph(row, x + key_width / 2 - distance, dot, 1, style | A_BOLD);
             glyph(row, x + std::min(key_width - 1, key_width / 2 + distance - 1),

@@ -28,6 +28,8 @@ kbd creates `~/.config/kbd/config.conf` and a sample theme the first time you op
 
 The settings menu edits the same options as `config.conf`. Use the arrow keys to change a setting and press **S** to save. Use **Tab** to see credits or **Esc** to go back. Choose **Background → terminal** to inherit your terminal’s background or **theme** to use the selected theme’s background.
 
+Choose **Rounded corners → outline** for btop-style Unicode borders. Short keycaps use the stepped block style when there isn’t room for a border.
+
 Custom themes are `.conf` files in `~/.config/kbd/themes/`. You can mix hex colors and xterm palette numbers in the same file:
 
 ```ini

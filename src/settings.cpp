@@ -201,7 +201,8 @@ void save_settings(const std::filesystem::path& directory, const Settings& setti
              << "input = " << (settings.enhanced_input ? "auto" : "legacy") << '\n'
              << "fn_key = " << fn_name(settings.fn_key) << '\n'
              << "flash_ms = " << settings.flash_ms << '\n'
-             << "rounded = " << settings.rounded << '\n'
+             << "rounded = " << (settings.corners == KeyCorners::outline ? "outline" :
+                                  settings.corners == KeyCorners::stepped ? "true" : "false") << '\n'
              << "particles = " << settings.particles << '\n'
              << "shift_layer = " << settings.shift_layer << '\n'
              << "show_text = " << settings.show_text << '\n'
@@ -280,7 +281,10 @@ Settings load_settings(const std::filesystem::path& directory) {
             else if (name == "release_effect") settings.release_effect = boolean(value);
             else if (name == "fn_key") settings.fn_key = fn_code(value);
             else if (name == "flash_ms") settings.flash_ms = integer(value, 30, 500);
-            else if (name == "rounded") settings.rounded = boolean(value);
+            else if (name == "rounded") {
+                if (value == "outline") settings.corners = KeyCorners::outline;
+                else settings.corners = boolean(value) ? KeyCorners::stepped : KeyCorners::square;
+            }
             else if (name == "particles") settings.particles = boolean(value);
             else if (name == "shift_layer") settings.shift_layer = boolean(value);
             else if (name == "show_text") settings.show_text = boolean(value);

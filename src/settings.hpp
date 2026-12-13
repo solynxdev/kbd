@@ -9,6 +9,8 @@
 
 namespace kbd {
 
+enum class KeyCorners { square, stepped, outline };
+
 struct ThemeColor {
     int value;
     bool rgb;
@@ -36,7 +38,7 @@ struct Settings {
     bool unicode = true;
     bool release_effect = true;
     bool enhanced_input = true;
-    bool rounded = true;
+    KeyCorners corners = KeyCorners::stepped;
     bool particles = false;
     bool shift_layer = true;
     bool show_text = true;

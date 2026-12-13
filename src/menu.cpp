@@ -14,6 +14,8 @@ constexpr std::array logo{
     R"(|_|\_\|_.__/ \__,_|)"
 };
 
+constexpr std::array<std::string_view, 3> corner_names{"off", "stepped", "outline"};
+
 struct Option {
     std::string_view label;
     bool Settings::* toggle = nullptr;
@@ -21,6 +23,7 @@ struct Option {
     int low = 0;
     int high = 0;
     int step = 1;
+    bool corners = false;
 };
 
 constexpr std::array options{
@@ -28,7 +31,7 @@ constexpr std::array options{
     Option{"Background", &Settings::terminal_background},
     Option{"Shift legends", &Settings::shift_layer},
     Option{"Unicode", &Settings::unicode},
-    Option{"Rounded corners", &Settings::rounded},
+    Option{.label = "Rounded corners", .corners = true},
     Option{"Release effect", &Settings::release_effect},
     Option{"Release time", nullptr, &Settings::release_ms, 20, 500, 10},
     Option{"Particles", &Settings::particles},
@@ -50,6 +53,7 @@ std::string value(const Settings& settings, int index) {
     if (index == 1) return settings.themes[settings.theme].name;
     if (index == 2) return std::string(fn_name(settings.fn_key));
     const auto& option = options[index];
+    if (option.corners) return std::string(corner_names[static_cast<int>(settings.corners)]);
     if (option.toggle == &Settings::terminal_background) {
         return settings.terminal_background ? "terminal" : "theme";
     }
@@ -158,7 +162,10 @@ bool handle_menu(Menu& menu, Settings& settings, const Event& event,
         settings.fn_key = keys[(index + step + size) % size];
     } else {
         const auto& option = options[menu.selected];
-        if (option.toggle) settings.*option.toggle = !(settings.*option.toggle);
+        if (option.corners) {
+            const int size = static_cast<int>(corner_names.size());
+            settings.corners = static_cast<KeyCorners>((static_cast<int>(settings.corners) + step + size) % size);
+        } else if (option.toggle) settings.*option.toggle = !(settings.*option.toggle);
         else settings.*option.number = std::clamp(settings.*option.number + step * option.step,
                                                   option.low, option.high);
     }
