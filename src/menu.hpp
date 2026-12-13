@@ -9,6 +9,8 @@ struct Menu {
     bool credits = false;
     int selected = 0;
     std::string message;
+    bool editing_color = false;
+    std::string color_entry;
 };
 
 void draw_menu(const Menu& menu, const Settings& settings, int page, int muted, int selected);

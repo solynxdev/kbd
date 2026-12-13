@@ -32,7 +32,7 @@ kbd creates `~/.config/kbd/config.conf` and a sample theme the first time you op
 
 The settings menu edits the same options as `config.conf`. Use the arrow keys to change a setting and press **S** to save. Use **Tab** to see credits or **Esc** to go back. Choose **Background → terminal** to inherit your terminal’s background or **theme** to use the selected theme’s background.
 
-**Typing cursor** offers a bar, block, underline, or no cursor. Use **Cursor blink** to turn blinking on or off. Cursor shapes depend on the terminal’s support.
+**Typing cursor** offers a bar, block, underline, or no cursor. **Cursor color** follows the theme accent by default. Press **Enter** on that setting and enter `#RRGGBB` or `theme`. Use **Cursor blink** to turn blinking on or off. Cursor shapes and colors depend on the terminal’s support.
 
 Choose **Rounded corners → outline** for btop-style Unicode borders. Short keycaps use the stepped block style when there isn’t room for a border.
 

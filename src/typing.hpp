@@ -22,11 +22,12 @@ private:
 class TextCursor {
 public:
     ~TextCursor();
-    bool set(TypingCursor shape, bool blink, bool show);
+    bool set(TypingCursor shape, bool blink, bool show, int rgb = 0);
 
 private:
     bool visible = false;
     int style = 0;
+    int color = -1;
 };
 
 }

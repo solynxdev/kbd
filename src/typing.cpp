@@ -110,7 +110,7 @@ bool TypingLine::handle(const Event& event) {
 
 int TypingLine::draw(int row, int x, int width, int ink, int muted, bool show_cursor) const {
     if (text.empty()) {
-        put(row, x + (show_cursor ? 1 : 0), "start typing...", muted);
+        put(row, x, "start typing...", muted);
         return x;
     }
     const int caret_width = caret == text.size() ? 1 : std::max(1, wcwidth(text[caret]));
@@ -141,11 +141,14 @@ int TypingLine::draw(int row, int x, int width, int ink, int muted, bool show_cu
 TextCursor::~TextCursor() {
     if (style != 0) {
         if (const auto* reset = capability("Se")) tputs(reset, 1, std::putchar);
-        std::fflush(stdout);
     }
+    if (color != -1) {
+        if (const auto* reset = capability("Cr")) tputs(reset, 1, std::putchar);
+    }
+    if (style != 0 || color != -1) std::fflush(stdout);
 }
 
-bool TextCursor::set(TypingCursor shape, bool blink, bool show) {
+bool TextCursor::set(TypingCursor shape, bool blink, bool show, int rgb) {
     show = show && shape != TypingCursor::off;
     const bool revealing = show && !visible;
     if (visible != show) {
@@ -153,15 +156,27 @@ bool TextCursor::set(TypingCursor shape, bool blink, bool show) {
         visible = show;
     }
     if (visible) {
+        bool changed = false;
         const int next_style = cursor_sequence(shape, blink);
         const auto* set_style = capability("Ss");
         if ((revealing || next_style != style) && set_style && capability("Se")) {
             if (const auto* sequence = tiparm(set_style, next_style)) {
                 tputs(sequence, 1, std::putchar);
-                std::fflush(stdout);
                 style = next_style;
+                changed = true;
             }
         }
+        const auto* set_color = capability("Cs");
+        if (rgb != color && set_color && capability("Cr")) {
+            char hex[8];
+            std::snprintf(hex, sizeof hex, "#%06x", static_cast<unsigned>(rgb));
+            if (const auto* sequence = tiparm(set_color, hex)) {
+                tputs(sequence, 1, std::putchar);
+                color = rgb;
+                changed = true;
+            }
+        }
+        if (changed) std::fflush(stdout);
     }
     return visible;
 }

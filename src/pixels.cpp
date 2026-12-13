@@ -50,11 +50,17 @@ int coverage(int x, int y, int width, int height, double radius) {
     return static_cast<int>(std::clamp(radius + 0.5 - distance, 0.0, 1.0) * 255 + 0.5);
 }
 
-std::vector<unsigned char> raster(int width, int height, int face, double radius) {
+double corner_radius(const PixelCap& cap, int width, int height) {
+    return std::min({width / 2.0, height / 2.0,
+                     width * cap.radius_percent / (100.0 * cap.width)});
+}
+
+std::vector<unsigned char> raster(int width, int height, int face, double radius, bool shadow) {
     std::vector<unsigned char> data(static_cast<std::size_t>(width) * height * 4);
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            const int alpha = coverage(x, y, width, height, radius);
+            const int alpha = shadow ? coverage(x, y + height, width, height * 2, radius) :
+                                       coverage(x, y, width, height, radius);
             if (alpha == 0) continue;
             const auto index = (static_cast<std::size_t>(y) * width + x) * 4;
             for (int channel = 0; channel < 3; ++channel) {
@@ -333,15 +339,21 @@ void Pixels::begin_frame(int columns, int rows, Clock::time_point now, int durat
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0 ||
         size.ws_col != columns || size.ws_row != rows || size.ws_xpixel == 0 ||
         size.ws_ypixel == 0) return;
-    const int width = std::clamp(size.ws_xpixel / columns, 6, 32);
+    const int measured_width = std::max(1, size.ws_xpixel / columns);
     const int measured_height = std::max(1, size.ws_ypixel / rows);
-    const int height = std::clamp(measured_height, 10, 64);
-    if (width != cell_width || height != cell_height) {
-        reset();
-        cell_width = width;
-        cell_height = height;
-    }
+    if (measured_width != placement_cell_width || measured_height != placement_cell_height) reset();
+    placement_cell_width = measured_width;
     placement_cell_height = measured_height;
+}
+
+std::pair<int, int> Pixels::face_size(const PixelCap& cap) const {
+    const int width = cap.width * placement_cell_width;
+    const int height = cap.height * placement_cell_height;
+    const double scale = std::min({1.0, 768.0 / width, 384.0 / height});
+    const int raster_width = std::max(1, static_cast<int>(std::lround(width * scale)));
+    const int raster_height = std::max(1, static_cast<int>(
+        std::lround(height * raster_width / static_cast<double>(width))));
+    return {raster_width, raster_height};
 }
 
 double Pixels::position(const Motion& motion) const {
@@ -374,28 +386,41 @@ void Pixels::add_key(int x, int y, PixelCap cap, int edge, int shadow_percent, b
     moving |= animation_ms != 0 && motion.from != motion.target &&
               frame_time - motion.started < std::chrono::milliseconds(animation_ms);
 
-    const int shadow = depth > 0 ?
-        texture({.width = cap.width, .height = cap.height, .face = edge, .ink = edge,
-                 .radius_percent = cap.radius_percent, .font_percent = 0, .font_columns = 0,
-                 .font_rows = 0, .underlined = false, .label = {}}) : 0;
-    frame.push_back({shadow, x, y + depth / placement_cell_height, cap.width, cap.height,
-                     depth % placement_cell_height, -12});
+    Placement shadow{};
+    if (offset < depth) {
+        const auto [width, height] = face_size(cap);
+        const double scale = width / static_cast<double>(cap.width * placement_cell_width);
+        const double radius = corner_radius(cap, width, height);
+        const int radius_px = static_cast<int>(std::lround(radius / scale));
+        const int strip_height = std::max(1, static_cast<int>(std::lround((radius_px + depth) * scale)));
+        const int crop = std::min(strip_height - 1, static_cast<int>(std::lround(offset * scale)));
+        const int top = cap.height * placement_cell_height - radius_px + offset;
+        const int id = texture({.width = cap.width, .height = cap.height, .face = edge, .ink = edge,
+                                .radius_percent = 0, .font_percent = 0, .font_columns = 0,
+                                .font_rows = 0, .underlined = false, .label = {},
+                                .shadow_width = width, .shadow_height = strip_height,
+                                .shadow_radius = static_cast<int>(std::lround(radius))});
+        // Crop from the top so the exposed base recedes with the face.
+        shadow = {id, x, y + top / placement_cell_height, cap.width,
+                  top % placement_cell_height, -12, crop};
+    }
+    frame.push_back(shadow);
     const int width = cap.width;
-    const int height = cap.height;
     frame.push_back({texture(std::move(cap)), x, y + offset / placement_cell_height, width,
-                     height, offset % placement_cell_height, -10});
+                     offset % placement_cell_height, -10});
 }
 
 void Pixels::upload(const PixelCap& cap, int id) {
-    const int width = std::min(cap.width * cell_width, 768);
-    const int height = std::max(1, std::min(cap.height * cell_height, 384));
-    const double radius = std::min({width / 2.0, height / 2.0,
-                                    width * cap.radius_percent / (100.0 * cap.width)});
-    auto data = raster(width, height, cap.face, radius);
+    const bool shadow = cap.shadow_radius >= 0;
+    const auto [width, height] = shadow ? std::pair{cap.shadow_width, cap.shadow_height} : face_size(cap);
+    const double radius = shadow ? cap.shadow_radius : corner_radius(cap, width, height);
+    auto data = raster(width, height, cap.face, radius, shadow);
 #ifdef KBD_HAVE_PIXEL_FONT
     if (!cap.label.empty()) {
-        const int reference = std::min(cap.font_columns * cell_width, cap.font_rows * cell_height);
-        const int font_size = std::clamp(reference * cap.font_percent / 100, 1,
+        const int reference = std::min(cap.font_columns * placement_cell_width,
+                                       cap.font_rows * placement_cell_height);
+        const double scale = width / static_cast<double>(cap.width * placement_cell_width);
+        const int font_size = std::clamp(static_cast<int>(reference * scale * cap.font_percent / 100), 1,
                                          2 * std::min(width, height));
         font->draw(data, width, height, font_size, cap);
     }
@@ -441,9 +466,11 @@ void Pixels::present() {
     for (std::size_t i = 0; i < frame.size(); ++i) {
         const auto& placement = frame[i];
         if (!placement.id || (i < shown.size() && shown[i] == placement)) continue;
-        std::printf("\033[%d;%dH\033_Ga=p,i=%d,p=%zu,c=%d,r=%d,Y=%d,z=%d,C=1,q=1\033\\",
+        // A fixed row count would subtract the Y offset from the image's height.
+        std::printf("\033[%d;%dH\033_Ga=p,i=%d,p=%zu,c=%d,Y=%d,z=%d,y=%d,C=1,q=1\033\\",
                     placement.y + 1, placement.x + 1, placement.id, i + 1,
-                    placement.columns, placement.rows, placement.offset, placement.layer);
+                    placement.columns, placement.offset, placement.layer,
+                    placement.source_y);
     }
     std::fputs("\033" "8", stdout);
     std::fflush(stdout);

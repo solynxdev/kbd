@@ -337,7 +337,8 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
             status, styles.muted);
     }
     const bool caret = cursor.set(settings.typing_cursor, settings.cursor_blink,
-                                  settings.show_text && focused);
+                                  settings.show_text && focused,
+                                  settings.cursor_color.value_or(pixel_color(theme.accent)));
     if (settings.show_text) {
         const int x = typed.draw(footer + 1, left, width, styles.page, styles.muted, caret);
         if (caret) wmove(stdscr, footer + 1, x);
@@ -440,6 +441,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
              (!releases && event.code == KEY_F(2) && (event.flags & 63) == 0));
         if (toggle_menu) {
             menu.open = !menu.open;
+            menu.editing_color = false;
             if (menu.open) pixels.reset();
             states = {};
             dirty = true;

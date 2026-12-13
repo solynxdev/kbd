@@ -5,6 +5,7 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <ncurses.h>
@@ -172,6 +173,19 @@ void set_theme(Settings& settings, std::string_view value) {
     settings.theme = static_cast<std::size_t>(match - settings.themes.begin());
 }
 
+void set_cursor_color(Settings& settings, std::string_view value) {
+    if (value == "theme") settings.cursor_color.reset();
+    else if (value.starts_with('#')) settings.cursor_color = theme_color(value).value;
+    else throw std::runtime_error("Enter theme or #RRGGBB");
+}
+
+std::string cursor_color_name(const Settings& settings) {
+    if (!settings.cursor_color) return "theme";
+    char hex[8];
+    std::snprintf(hex, sizeof hex, "#%06x", static_cast<unsigned>(*settings.cursor_color));
+    return hex;
+}
+
 std::string_view fn_name(int code) {
     switch (code) {
     case menu: return "menu";
@@ -212,6 +226,7 @@ void save_settings(const std::filesystem::path& directory, const Settings& setti
              << "shift_layer = " << settings.shift_layer << '\n'
              << "show_text = " << settings.show_text << '\n'
              << "typing_cursor = " << typing_cursor_names[static_cast<int>(settings.typing_cursor)] << '\n'
+             << "cursor_color = " << cursor_color_name(settings) << '\n'
              << "cursor_blink = " << settings.cursor_blink << '\n'
              << "show_status = " << settings.show_status << '\n'
              << "animation_fps = " << settings.animation_fps << '\n'
@@ -311,6 +326,7 @@ Settings load_settings(const std::filesystem::path& directory) {
                 settings.typing_cursor = static_cast<TypingCursor>(match - typing_cursor_names.begin());
             }
             else if (name == "cursor_blink") settings.cursor_blink = boolean(value);
+            else if (name == "cursor_color") set_cursor_color(settings, value);
             else if (name == "show_status") settings.show_status = boolean(value);
             else if (name == "animation_fps") settings.animation_fps = integer(value, 15, 120);
             else if (name == "release_ms") settings.release_ms = integer(value, 20, 500);

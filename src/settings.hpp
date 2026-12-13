@@ -5,6 +5,7 @@
 
 #include <array>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,7 @@ struct Settings {
     bool shift_layer = true;
     bool show_text = true;
     TypingCursor typing_cursor = TypingCursor::bar;
+    std::optional<int> cursor_color;
     bool cursor_blink = false;
     bool show_status = false;
     int animation_fps = 60;
@@ -71,6 +73,8 @@ void ensure_config(const std::filesystem::path& directory);
 Settings load_settings(const std::filesystem::path& directory);
 void set_layout(Settings& settings, std::string_view value);
 void set_theme(Settings& settings, std::string_view value);
+void set_cursor_color(Settings& settings, std::string_view value);
+std::string cursor_color_name(const Settings& settings);
 void save_settings(const std::filesystem::path& directory, const Settings& settings);
 std::string_view fn_name(int code);
 

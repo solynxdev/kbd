@@ -28,6 +28,9 @@ struct PixelCap {
     int font_rows;
     bool underlined;
     std::wstring label;
+    int shadow_width = 0;
+    int shadow_height = 0;
+    int shadow_radius = -1;
     auto operator<=>(const PixelCap&) const = default;
 };
 
@@ -58,9 +61,9 @@ private:
         int x;
         int y;
         int columns;
-        int rows;
         int offset;
         int layer;
+        int source_y = 0;
         bool operator==(const Placement&) const = default;
     };
 
@@ -70,12 +73,12 @@ private:
         Clock::time_point started{};
     };
     double position(const Motion& motion) const;
+    std::pair<int, int> face_size(const PixelCap& cap) const;
     bool load_font(bool fallback = true);
     int texture(PixelCap cap);
     void upload(const PixelCap& cap, int id);
     GraphicsState state = GraphicsState::untested;
-    int cell_width = 8;
-    int cell_height = 16;
+    int placement_cell_width = 8;
     int placement_cell_height = 16;
     int next_id = graphics_probe_id + 1;
     int first_image_id = next_id;
