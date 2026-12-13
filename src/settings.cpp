@@ -19,6 +19,7 @@ namespace {
 
 constexpr std::string_view example_theme =
     "# Enable with theme = paper. Colors are xterm palette indices (0–255).\n"
+    "# Use background = terminal to inherit the terminal background.\n"
     "background = 230\n"
     "cap = 223\n"
     "edge = 180\n"
@@ -228,6 +229,10 @@ Settings load_settings(const std::filesystem::path& directory) {
                 throw std::runtime_error("Invalid theme filename " + path.string());
             }
             read_file(path, [&](auto name, auto value) {
+                if (name == "background" && value == "terminal") {
+                    theme.background = -1;
+                    return;
+                }
                 const auto color = static_cast<short>(integer(value, 0, 255));
                 if (name == "background") theme.background = color;
                 else if (name == "cap") theme.cap = color;

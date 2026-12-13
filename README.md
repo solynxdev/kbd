@@ -38,4 +38,6 @@ This copies the [default config](config/config.conf) and a sample light theme to
 
 The menu exposes layout, theme, input mode, spacing, shifted legends, rounded corners, typing and status visibility, release timing, particles, and animation FPS. Theme files in `themes/` use xterm palette indices. The built-in themes are Ember, Moon, Orchid, Amber, and Mono.
 
+Set `background = terminal` in a theme file to inherit the terminal's background. Pressed keycaps move down one terminal row wherever there is room for travel. The cap and its legend keep their size.
+
 Input and resizing redraw on demand. Optional particles use an animation timer capped at 60 FPS by default. The timer stops when the effect ends, and the program waits for input when idle.

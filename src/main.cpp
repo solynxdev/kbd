@@ -46,13 +46,14 @@ struct Styles {
     int released = A_UNDERLINE;
 };
 
-Styles palette(const Theme& theme) {
+Styles palette(const Theme& theme, bool default_colors) {
     if (!has_colors() || COLOR_PAIRS < 7) return {};
     if (COLORS >= 256) {
-        init_pair(1, theme.text, theme.background);
-        init_pair(2, theme.muted, theme.background);
+        const short background = theme.background < 0 && !default_colors ? COLOR_BLACK : theme.background;
+        init_pair(1, theme.text, background);
+        init_pair(2, theme.muted, background);
         init_pair(3, theme.text, theme.cap);
-        init_pair(4, theme.muted, theme.edge);
+        init_pair(4, theme.edge, background);
         init_pair(5, theme.ink, theme.accent);
         init_pair(6, theme.text, theme.afterglow);
         return {COLOR_PAIR(1), COLOR_PAIR(2), COLOR_PAIR(3), COLOR_PAIR(4),
@@ -186,10 +187,12 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         const int right = key.x + key.width;
         const int key_width = left + right * width / layout.width - x -
                               (right == layout.width ? 0 : column_gap);
-        const int y = board + key.row * board_height / layout.rows;
+        const int top = board + key.row * board_height / layout.rows;
         const int bottom = key.row + key.height;
-        const int height = board + bottom * board_height / layout.rows - y -
-                           (bottom == layout.rows ? 0 : row_gap);
+        const int slot_height = board + bottom * board_height / layout.rows - top;
+        const int travel = slot_height > 1 ? 1 : 0;
+        const int spacing = bottom == layout.rows ? 0 : row_gap;
+        const int height = slot_height - std::min(slot_height - 1, std::max(travel, spacing));
         const auto& state = states[key.code];
         const auto fn_position = key.code >= 32 && key.code < 127 ?
                                  function_positions.find(static_cast<char>(key.code)) :
@@ -198,22 +201,21 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
                                states[KEY_F(static_cast<int>(fn_position) + 1)] : states[0];
         const bool fn_output = fn_state.held || fn_state.until > now;
         const bool down = pressed(state, now) || pressed(fn_state, now);
+        const int y = top + (down ? travel : 0);
         const bool locked = (key.code == caps_lock && caps) || (key.code == num_lock && num);
         const int style = down ? styles.held : state.until > now || fn_output ? styles.released :
                           locked ? styles.cap | A_BOLD | A_UNDERLINE : styles.cap;
+        if (!down && travel != 0) {
+            glyph(y + height, x, unicode ? L'▀' : '-', key_width, styles.edge);
+        }
         for (int line = 0; line < height; ++line) {
             attrset(style);
             mvhline(y + line, x, ' ', key_width);
         }
-        const bool rounded = unicode && settings.rounded && height >= 2 && key_width >= 3;
+        const bool rounded = unicode && settings.rounded && height >= 2 && key_width >= 4;
         if (rounded) {
-            const int edge = down || state.until > now || fn_output ? style : styles.edge;
-            glyph(y, x, L'╭', 1, edge);
-            glyph(y, x + key_width - 1, L'╮', 1, edge);
-            glyph(y + height - 1, x, L'╰', 1, edge);
-            glyph(y + height - 1, x + key_width - 1, L'╯', 1, edge);
-            glyph(y + height - 1, x + 1, L'─', key_width - 2, edge);
-            if (height >= 3) glyph(y, x + 1, L'─', key_width - 2, edge);
+            glyph(y, x, L'╭', 1, style);
+            glyph(y, x + key_width - 1, L'╮', 1, style);
         }
         const int label_y = y + (height - 1) / 2;
         const bool show_function = fn_output || (fn_layer && fn_position != function_positions.npos);
@@ -227,8 +229,8 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
                                  shifted_char(static_cast<char>(key.code)) : base;
             const std::string_view legend = show_function ? function_labels[fn_position] :
                 shifted ? std::string_view(&shifted, 1) : key.label;
-            const auto label = fit_label(key, legend,
-                                         static_cast<std::size_t>(key_width));
+            const int label_width = rounded && label_y == y ? key_width - 2 : key_width;
+            const auto label = fit_label(key, legend, static_cast<std::size_t>(label_width));
             put(label_y, x + (key_width - static_cast<int>(label.size())) / 2, label, style);
         }
         const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -280,9 +282,9 @@ void update_text(std::wstring& typed, const Event& event) {
     if (typed.size() > limit) typed.erase(0, typed.size() - limit);
 }
 
-int key_loop(Settings settings, const std::filesystem::path& directory) {
+int key_loop(Settings settings, const std::filesystem::path& directory, bool default_colors) {
     auto layout = make_layout(settings.preset, settings.fn_key);
-    auto styles = palette(settings.themes[settings.theme]);
+    auto styles = palette(settings.themes[settings.theme], default_colors);
     KeyStates states;
     Menu menu;
     std::wstring typed;
@@ -377,7 +379,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory) {
             if (menu.open) {
                 if (handle_menu(menu, settings, event, directory)) {
                     layout = make_layout(settings.preset, settings.fn_key);
-                    styles = palette(settings.themes[settings.theme]);
+                    styles = palette(settings.themes[settings.theme], default_colors);
                 }
                 if (!settings.show_text) typed.clear();
                 dirty = true;
@@ -390,7 +392,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory) {
             }
             if (command == 7) {
                 settings.theme = (settings.theme + 1) % settings.themes.size();
-                styles = palette(settings.themes[settings.theme]);
+                styles = palette(settings.themes[settings.theme], default_colors);
                 clearok(stdscr, TRUE);
                 dirty = true;
             }
@@ -477,7 +479,7 @@ int main(int argc, char** argv) {
         raw();
         noecho();
         curs_set(0);
-        if (has_colors()) start_color();
+        const bool default_colors = has_colors() && start_color() == OK && use_default_colors() == OK;
         refresh();
 
         const bool enhanced = settings.enhanced_input;
@@ -498,7 +500,7 @@ int main(int argc, char** argv) {
             endwin();
         };
         try {
-            const auto result = key_loop(std::move(settings), directory);
+            const auto result = key_loop(std::move(settings), directory, default_colors);
             cleanup();
             return result;
         } catch (...) {
