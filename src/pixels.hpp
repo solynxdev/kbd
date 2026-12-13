@@ -5,6 +5,8 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kbd {
@@ -12,6 +14,8 @@ namespace kbd {
 inline constexpr int graphics_probe_id = 753000;
 
 enum class GraphicsState { untested, probing, available, unavailable };
+
+const std::vector<std::string>& pixel_fonts();
 
 struct PixelCap {
     int width;
@@ -31,9 +35,11 @@ public:
     void probe();
     bool reply(int id, bool okay);
     bool set_terminal_font(std::string name);
+    void select_font(std::string_view name);
     bool available() const { return state == GraphicsState::available; }
     bool has_glyph(wchar_t symbol) const;
     void reset();
+    void resize();
 
     using Clock = std::chrono::steady_clock;
     void begin_frame(int columns, int rows, Clock::time_point now, int animation_ms);
@@ -61,20 +67,25 @@ private:
         Clock::time_point started{};
     };
     double position(const Motion& motion) const;
+    bool load_font(bool fallback = true);
     int texture(PixelCap cap);
-    int upload(const PixelCap& cap);
+    void upload(const PixelCap& cap, int id);
     GraphicsState state = GraphicsState::untested;
     int cell_width = 8;
     int cell_height = 16;
     int placement_cell_height = 16;
     int next_id = graphics_probe_id + 1;
+    int first_image_id = next_id;
+    Clock::time_point last_error{};
     Clock::time_point frame_time{};
     int animation_ms = 0;
     bool moving = false;
     std::unique_ptr<Font> font;
-    std::string font_name;
-    bool font_override = false;
+    std::string preferred_font = "auto";
+    std::string terminal_font;
+    std::string environment_font;
     std::map<PixelCap, int> sprites;
+    std::vector<std::pair<const PixelCap*, int>> uploads;
     std::vector<Placement> frame;
     std::vector<Placement> shown;
     std::vector<Motion> motions;

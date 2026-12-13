@@ -45,6 +45,7 @@ struct Settings {
     int pixel_radius = 65;
     int shadow_depth = 33;
     int pixel_motion_ms = 90;
+    std::string pixel_font = "auto";
     bool particles = false;
     bool shift_layer = true;
     bool show_text = true;

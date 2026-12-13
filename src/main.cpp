@@ -369,8 +369,6 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         put(footer + (settings.show_text ? 2 : 0), left + width - static_cast<int>(status.size()),
             status, styles.muted);
     }
-    // ncurses writes outside stdout's buffer. Finish any image upload first.
-    if (use_pixels) std::fflush(stdout);
     refresh();
     if (use_pixels) pixels.present();
 }
@@ -438,7 +436,10 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
                 draw_menu(menu, settings, styles.page, styles.muted, styles.held);
                 refresh();
             } else {
-                if (settings.corners == KeyCorners::pixels) pixels.probe();
+                if (settings.corners == KeyCorners::pixels) {
+                    pixels.select_font(settings.pixel_font);
+                    pixels.probe();
+                }
                 draw(layout, settings, styles, states, now, releases, caps, num, typed, pixels);
             }
             last_draw = now;
@@ -474,7 +475,7 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
             focused = true;
             continue;
         case EventType::resize:
-            pixels.reset();
+            pixels.resize();
             dirty = true;
             continue;
         case EventType::timeout:

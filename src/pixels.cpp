@@ -69,6 +69,39 @@ std::vector<unsigned char> raster(int width, int height, int face, double radius
 
 }
 
+const std::vector<std::string>& pixel_fonts() {
+    static const auto fonts = [] {
+        std::vector<std::string> names{"auto"};
+#ifdef KBD_HAVE_PIXEL_FONT
+        using Pattern = std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)>;
+        using Objects = std::unique_ptr<FcObjectSet, decltype(&FcObjectSetDestroy)>;
+        using FontSet = std::unique_ptr<FcFontSet, decltype(&FcFontSetDestroy)>;
+        const Pattern pattern(FcPatternCreate(), FcPatternDestroy);
+        const Objects objects(FcObjectSetBuild(FC_FAMILY, FC_SPACING, nullptr), FcObjectSetDestroy);
+        if (!pattern || !objects || !FcPatternAddBool(pattern.get(), FC_SCALABLE, FcTrue)) return names;
+        const FontSet installed(FcFontList(nullptr, pattern.get(), objects.get()), FcFontSetDestroy);
+        if (!installed) return names;
+        for (int i = 0; i < installed->nfont; ++i) {
+            const auto face = installed->fonts[i];
+            int spacing = 0;
+            FcChar8* family = nullptr;
+            if (FcPatternGetInteger(face, FC_SPACING, 0, &spacing) != FcResultMatch ||
+                spacing < FC_MONO || FcPatternGetString(face, FC_FAMILY, 0, &family) != FcResultMatch) {
+                continue;
+            }
+            const std::string_view name(reinterpret_cast<const char*>(family));
+            if (!name.empty() && name != "auto" && std::ranges::all_of(name, [](unsigned char c) {
+                return c >= 32 && c != 127 && c != '#';
+            })) names.emplace_back(name);
+        }
+        std::sort(names.begin() + 1, names.end());
+        names.erase(std::unique(names.begin() + 1, names.end()), names.end());
+#endif
+        return names;
+    }();
+    return fonts;
+}
+
 struct Pixels::Font {
 #ifdef KBD_HAVE_PIXEL_FONT
     FT_Library library = nullptr;
@@ -201,8 +234,7 @@ void Pixels::probe() {
     state = GraphicsState::probing;
     const char* override = std::getenv("KBD_PIXEL_FONT");
     if (override && *override) {
-        font_override = true;
-        font_name = override;
+        environment_font = override;
     } else {
         std::printf("\033P+q%.*s\033\\", static_cast<int>(terminal_font_key.size()),
                     terminal_font_key.data());
@@ -226,38 +258,47 @@ bool Pixels::has_glyph(wchar_t symbol) const {
 bool Pixels::reply(int id, bool okay) {
     if (state == GraphicsState::probing && id == graphics_probe_id) {
         state = GraphicsState::unavailable;
-#ifdef KBD_HAVE_PIXEL_FONT
-        if (okay) {
-            font = std::make_unique<Font>();
-            if (font->load(font_name, font_override)) state = GraphicsState::available;
-            else font.reset();
-        }
-#endif
+        if (okay && load_font()) state = GraphicsState::available;
         return available();
     }
-    if (available() && !okay && id > graphics_probe_id && id < next_id) {
+    if (available() && !okay && id >= first_image_id && id < next_id) {
         reset();
-        state = GraphicsState::unavailable;
+        const auto now = Clock::now();
+        if (last_error != Clock::time_point{} && now - last_error < std::chrono::milliseconds(500)) {
+            state = GraphicsState::unavailable;
+        }
+        last_error = now;
         return true;
     }
     return false;
 }
 
 bool Pixels::set_terminal_font(std::string name) {
+    if (name == terminal_font) return false;
+    terminal_font = std::move(name);
+    return available() && preferred_font == "auto" && environment_font.empty() && load_font(false);
+}
+
+void Pixels::select_font(std::string_view name) {
+    if (name == preferred_font) return;
+    preferred_font = name;
+    if (font) load_font();
+}
+
+bool Pixels::load_font(bool fallback) {
 #ifdef KBD_HAVE_PIXEL_FONT
-    if (font_override || name == font_name) return false;
-    font_name = std::move(name);
-    if (available()) {
-        auto replacement = std::make_unique<Font>();
-        if (!replacement->load(font_name, false, false)) return false;
-        reset();
-        font = std::move(replacement);
-        return true;
-    }
+    const bool manual = preferred_font != "auto";
+    const auto& name = manual ? preferred_font : environment_font.empty() ? terminal_font :
+                       environment_font;
+    auto replacement = std::make_unique<Font>();
+    if (!replacement->load(name, manual || !environment_font.empty(), fallback)) return false;
+    reset();
+    font = std::move(replacement);
+    return true;
 #else
-    (void)name;
-#endif
+    (void)fallback;
     return false;
+#endif
 }
 
 void Pixels::reset() {
@@ -267,11 +308,19 @@ void Pixels::reset() {
         }
         std::fflush(stdout);
     }
+    first_image_id = next_id;
+    uploads.clear();
     sprites.clear();
     frame.clear();
     shown.clear();
     motions.clear();
     moving = false;
+}
+
+void Pixels::resize() {
+    reset();
+    last_error = {};
+    if (font) state = GraphicsState::available;
 }
 
 void Pixels::begin_frame(int columns, int rows, Clock::time_point now, int duration) {
@@ -304,8 +353,11 @@ double Pixels::position(const Motion& motion) const {
 }
 
 int Pixels::texture(PixelCap cap) {
-    const auto [entry, inserted] = sprites.try_emplace(std::move(cap), 0);
-    if (inserted) entry->second = upload(entry->first);
+    const auto [entry, inserted] = sprites.try_emplace(std::move(cap), next_id);
+    if (inserted) {
+        uploads.emplace_back(&entry->first, next_id);
+        ++next_id;
+    }
     return entry->second;
 }
 
@@ -332,7 +384,7 @@ void Pixels::add_key(int x, int y, PixelCap cap, int edge, int shadow_percent, b
                      height, offset % placement_cell_height, -10});
 }
 
-int Pixels::upload(const PixelCap& cap) {
+void Pixels::upload(const PixelCap& cap, int id) {
     const int width = std::min(cap.width * cell_width, 768);
     const int height = std::max(1, std::min(cap.height * cell_height, 384));
     const double radius = std::min({width / 2.0, height / 2.0,
@@ -354,7 +406,6 @@ int Pixels::upload(const PixelCap& cap) {
     }
 #endif
     const auto encoded = base64(data);
-    const int id = next_id++;
     constexpr std::size_t chunk_size = 4096;
     for (std::size_t offset = 0; offset < encoded.size(); offset += chunk_size) {
         const auto length = std::min(chunk_size, encoded.size() - offset);
@@ -368,10 +419,11 @@ int Pixels::upload(const PixelCap& cap) {
         std::fwrite(encoded.data() + offset, 1, length, stdout);
         std::fputs("\033\\", stdout);
     }
-    return id;
 }
 
 void Pixels::present() {
+    for (const auto& [cap, id] : uploads) upload(*cap, id);
+    uploads.clear();
     if (frame == shown) return;
 
     std::fputs("\033" "7", stdout);

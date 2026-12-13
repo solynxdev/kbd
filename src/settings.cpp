@@ -207,6 +207,7 @@ void save_settings(const std::filesystem::path& directory, const Settings& setti
              << "pixel_radius = " << settings.pixel_radius << '\n'
              << "shadow_depth = " << settings.shadow_depth << '\n'
              << "pixel_motion_ms = " << settings.pixel_motion_ms << '\n'
+             << "pixel_font = " << settings.pixel_font << '\n'
              << "particles = " << settings.particles << '\n'
              << "shift_layer = " << settings.shift_layer << '\n'
              << "show_text = " << settings.show_text << '\n'
@@ -295,6 +296,7 @@ Settings load_settings(const std::filesystem::path& directory) {
                 settings.shadow_depth = integer(value, 0, max_shadow_depth);
             }
             else if (name == "pixel_motion_ms") settings.pixel_motion_ms = integer(value, 0, max_pixel_motion);
+            else if (name == "pixel_font" && !value.empty()) settings.pixel_font = value;
             else if (name == "particles") settings.particles = boolean(value);
             else if (name == "shift_layer") settings.shift_layer = boolean(value);
             else if (name == "show_text") settings.show_text = boolean(value);

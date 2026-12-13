@@ -1,7 +1,9 @@
 #include "menu.hpp"
+#include "pixels.hpp"
 #include "screen.hpp"
 
 #include <array>
+#include <cwchar>
 
 namespace kbd {
 namespace {
@@ -25,6 +27,7 @@ struct Option {
     int step = 1;
     bool corners = false;
     std::string_view suffix{};
+    bool font_choice = false;
 };
 
 constexpr std::array options{
@@ -39,6 +42,7 @@ constexpr std::array options{
            .high = max_shadow_depth, .step = 5, .suffix = "%"},
     Option{.label = "Pixel motion", .number = &Settings::pixel_motion_ms,
            .high = max_pixel_motion, .step = 10, .suffix = " ms"},
+    Option{.label = "Pixel font", .font_choice = true},
     Option{"Release effect", &Settings::release_effect},
     Option{"Release time", nullptr, &Settings::release_ms, 20, 500, 10},
     Option{"Particles", &Settings::particles},
@@ -61,6 +65,7 @@ std::string value(const Settings& settings, int index) {
     if (index == 2) return std::string(fn_name(settings.fn_key));
     const auto& option = options[index];
     if (option.corners) return std::string(corner_names[static_cast<int>(settings.corners)]);
+    if (option.font_choice) return settings.pixel_font == "auto" ? "Auto" : settings.pixel_font;
     if (option.toggle == &Settings::terminal_background) {
         return settings.terminal_background ? "terminal" : "theme";
     }
@@ -70,9 +75,36 @@ std::string value(const Settings& settings, int index) {
     return result;
 }
 
+struct Clipped {
+    std::string_view text;
+    int columns;
+};
+
+Clipped clip(std::string_view label, int limit) {
+    std::mbstate_t state{};
+    std::size_t bytes = 0;
+    int columns = 0;
+    while (bytes < label.size()) {
+        wchar_t glyph = 0;
+        const auto size = std::mbrtowc(&glyph, label.data() + bytes, label.size() - bytes, &state);
+        if (size == 0 || size > label.size() - bytes) break;
+        const int width = wcwidth(glyph);
+        if (width < 0 || columns + width > limit) break;
+        bytes += size;
+        columns += width;
+    }
+    return {label.substr(0, bytes), columns};
+}
+
+void draw_clipped(int row, int x, Clipped label, int style) {
+    if (label.text.empty()) return;
+    attrset(style);
+    mvaddnstr(row, x, label.text.data(), static_cast<int>(label.text.size()));
+}
+
 void centered(int row, std::string_view label, int style) {
-    label = label.substr(0, static_cast<std::size_t>(COLS));
-    put(row, (COLS - static_cast<int>(label.size())) / 2, label, style);
+    const auto shown = clip(label, COLS);
+    draw_clipped(row, (COLS - shown.columns) / 2, shown, style);
 }
 
 }
@@ -118,11 +150,14 @@ void draw_menu(const Menu& menu, const Settings& settings, int page, int muted, 
             put(start + line, x, active ? ">" : " ", active ? selected : muted);
             put(start + line, x + 2, options[index].label.substr(0, label_width),
                 active ? selected : page);
-            const auto setting = value(settings, index).substr(0, value_width);
-            put(start + line, x + width - static_cast<int>(setting.size()), setting,
-                active ? selected : muted);
+            const auto setting = value(settings, index);
+            const auto shown = clip(setting, value_width);
+            draw_clipped(start + line, x + width - shown.columns, shown, active ? selected : muted);
         }
-        centered(footer, menu.message, muted);
+        const bool font_selected = options[menu.selected].font_choice;
+        const bool show_font_name = font_selected && menu.message.empty() &&
+                                    static_cast<int>(settings.pixel_font.size()) > value_width;
+        centered(footer, show_font_name ? settings.pixel_font : menu.message, muted);
         centered(footer + 1, "Arrows edit   S save", muted);
         centered(footer + 2, "Tab switch   Esc close", muted);
     }
@@ -171,7 +206,14 @@ bool handle_menu(Menu& menu, Settings& settings, const Event& event,
         settings.fn_key = keys[(index + step + size) % size];
     } else {
         const auto& option = options[menu.selected];
-        if (option.corners) {
+        if (option.font_choice) {
+            const auto& fonts = pixel_fonts();
+            const auto found = std::ranges::find(fonts, settings.pixel_font);
+            const int size = static_cast<int>(fonts.size());
+            const int index = found == fonts.end() ? (step < 0 ? 0 : -1) :
+                              static_cast<int>(found - fonts.begin());
+            settings.pixel_font = fonts[(index + step + size) % size];
+        } else if (option.corners) {
             const int size = static_cast<int>(corner_names.size());
             settings.corners = static_cast<KeyCorners>((static_cast<int>(settings.corners) + step + size) % size);
         } else if (option.toggle) settings.*option.toggle = !(settings.*option.toggle);
