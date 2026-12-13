@@ -1,8 +1,10 @@
 #include "pixels.hpp"
+#include "input.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -48,26 +50,16 @@ int coverage(int x, int y, int width, int height, double radius) {
     return static_cast<int>(std::clamp(radius + 0.5 - distance, 0.0, 1.0) * 255 + 0.5);
 }
 
-std::vector<unsigned char> raster(int width, int height, int travel, bool down,
-                                  int face, int edge, double radius, int drop) {
-    const int position = down ? drop : 0;
-    const int rows = height + travel;
-    std::vector<unsigned char> data(static_cast<std::size_t>(width) * rows * 4);
-    for (int y = 0; y < rows; ++y) {
+std::vector<unsigned char> raster(int width, int height, int face, double radius) {
+    std::vector<unsigned char> data(static_cast<std::size_t>(width) * height * 4);
+    for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            const int opacity = coverage(x, y - position, width, height, radius);
-            int shadow = !down && drop != 0 && opacity < 255 ?
-                         coverage(x, y - drop, width, height, radius) : 0;
-            shadow = (shadow * (255 - opacity) + 127) / 255;
-            const int alpha = opacity + shadow;
+            const int alpha = coverage(x, y, width, height, radius);
             if (alpha == 0) continue;
             const auto index = (static_cast<std::size_t>(y) * width + x) * 4;
             for (int channel = 0; channel < 3; ++channel) {
                 const int shift = (2 - channel) * 8;
-                const int fg = (face >> shift) & 255;
-                const int bg = (edge >> shift) & 255;
-                data[index + channel] = static_cast<unsigned char>(
-                    (fg * opacity + bg * shadow + alpha / 2) / alpha);
+                data[index + channel] = static_cast<unsigned char>((face >> shift) & 255);
             }
             data[index + 3] = static_cast<unsigned char>(alpha);
         }
@@ -87,22 +79,36 @@ struct Pixels::Font {
         if (library) FT_Done_FreeType(library);
     }
 
-    bool load() {
-        if (FT_Init_FreeType(&library)) return false;
+    bool match_font(const std::string& name, bool exact) {
         using Pattern = std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)>;
-        const Pattern pattern(FcNameParse(reinterpret_cast<const FcChar8*>("monospace:scalable=true")),
-                              FcPatternDestroy);
+        const auto* value = reinterpret_cast<const FcChar8*>(name.c_str());
+        const Pattern pattern(exact ? FcPatternCreate() : FcNameParse(value), FcPatternDestroy);
+        if (exact && (!pattern || !FcPatternAddString(pattern.get(), FC_POSTSCRIPT_NAME, value))) {
+            return false;
+        }
         if (!pattern || !FcConfigSubstitute(nullptr, pattern.get(), FcMatchPattern)) return false;
         FcDefaultSubstitute(pattern.get());
         FcResult result;
         const Pattern match(FcFontMatch(nullptr, pattern.get(), &result), FcPatternDestroy);
         FcChar8* path = nullptr;
         if (!match || FcPatternGetString(match.get(), FC_FILE, 0, &path) != FcResultMatch) return false;
+        if (exact) {
+            FcChar8* postscript = nullptr;
+            if (FcPatternGetString(match.get(), FC_POSTSCRIPT_NAME, 0, &postscript) != FcResultMatch ||
+                name != reinterpret_cast<const char*>(postscript)) return false;
+        }
         int index = 0;
         FcPatternGetInteger(match.get(), FC_INDEX, 0, &index);
         return FT_New_Face(library, reinterpret_cast<const char*>(path), index, &face) == 0;
     }
 
+    bool load(const std::string& name, bool use_family, bool fallback = true) {
+        if (FT_Init_FreeType(&library)) return false;
+        if (!name.empty() && (match_font(name, true) || (use_family && match_font(name, false)))) {
+            return true;
+        }
+        return fallback && match_font("monospace:scalable=true", false);
+    }
     struct Bounds {
         int left = std::numeric_limits<int>::max();
         int top = std::numeric_limits<int>::max();
@@ -126,7 +132,7 @@ struct Pixels::Font {
         }
     }
 
-    void draw(std::vector<unsigned char>& pixels, int width, int height, int offset, int em,
+    void draw(std::vector<unsigned char>& pixels, int width, int height, int em,
               const PixelCap& cap) const {
         Bounds bounds;
         const int max_width = std::max(1, width - std::max(2, em / 4));
@@ -150,7 +156,7 @@ struct Pixels::Font {
         const int label_width = bounds.right - bounds.left;
         const int label_height = bounds.bottom - bounds.top;
         const int left = (width - label_width) / 2 - bounds.left;
-        const int top = offset + (height - label_height) / 2 - bounds.top;
+        const int top = (height - label_height) / 2 - bounds.top;
         const auto paint = [&](int x, int y, int coverage) {
             if (!coverage) return;
             const auto index = (static_cast<std::size_t>(y) * width + x) * 4;
@@ -193,6 +199,14 @@ void Pixels::probe() {
     if (state != GraphicsState::untested) return;
 #ifdef KBD_HAVE_PIXEL_FONT
     state = GraphicsState::probing;
+    const char* override = std::getenv("KBD_PIXEL_FONT");
+    if (override && *override) {
+        font_override = true;
+        font_name = override;
+    } else {
+        std::printf("\033P+q%.*s\033\\", static_cast<int>(terminal_font_key.size()),
+                    terminal_font_key.data());
+    }
     std::printf("\033_Ga=q,i=%d,s=1,v=1,f=32,t=d;AAAAAA==\033\\", graphics_probe_id);
     std::fflush(stdout);
 #else
@@ -215,7 +229,7 @@ bool Pixels::reply(int id, bool okay) {
 #ifdef KBD_HAVE_PIXEL_FONT
         if (okay) {
             font = std::make_unique<Font>();
-            if (font->load()) state = GraphicsState::available;
+            if (font->load(font_name, font_override)) state = GraphicsState::available;
             else font.reset();
         }
 #endif
@@ -229,6 +243,23 @@ bool Pixels::reply(int id, bool okay) {
     return false;
 }
 
+bool Pixels::set_terminal_font(std::string name) {
+#ifdef KBD_HAVE_PIXEL_FONT
+    if (font_override || name == font_name) return false;
+    font_name = std::move(name);
+    if (available()) {
+        auto replacement = std::make_unique<Font>();
+        if (!replacement->load(font_name, false, false)) return false;
+        reset();
+        font = std::move(replacement);
+        return true;
+    }
+#else
+    (void)name;
+#endif
+    return false;
+}
+
 void Pixels::reset() {
     if (!sprites.empty()) {
         for (const auto& entry : sprites) {
@@ -239,41 +270,77 @@ void Pixels::reset() {
     sprites.clear();
     frame.clear();
     shown.clear();
+    motions.clear();
+    moving = false;
 }
 
-void Pixels::begin_frame(int columns, int rows) {
+void Pixels::begin_frame(int columns, int rows, Clock::time_point now, int duration) {
     frame.clear();
+    moving = false;
+    frame_time = now;
+    animation_ms = duration;
     if (!available()) return;
     winsize size{};
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0 ||
         size.ws_col != columns || size.ws_row != rows || size.ws_xpixel == 0 ||
         size.ws_ypixel == 0) return;
     const int width = std::clamp(size.ws_xpixel / columns, 6, 32);
-    const int height = std::clamp(size.ws_ypixel / rows, 10, 64);
+    const int measured_height = std::max(1, size.ws_ypixel / rows);
+    const int height = std::clamp(measured_height, 10, 64);
     if (width != cell_width || height != cell_height) {
         reset();
         cell_width = width;
         cell_height = height;
     }
+    placement_cell_height = measured_height;
 }
 
-void Pixels::add_key(int x, int y, PixelCap cap) {
+double Pixels::position(const Motion& motion) const {
+    if (animation_ms == 0 || motion.from == motion.target) return motion.target;
+    const auto elapsed = std::chrono::duration<double, std::milli>(frame_time - motion.started);
+    const double progress = std::clamp(elapsed.count() / animation_ms, 0.0, 1.0);
+    const double eased = progress * progress * (3 - 2 * progress);
+    return std::lerp(motion.from, static_cast<double>(motion.target), eased);
+}
+
+int Pixels::texture(PixelCap cap) {
     const auto [entry, inserted] = sprites.try_emplace(std::move(cap), 0);
     if (inserted) entry->second = upload(entry->first);
-    frame.push_back({entry->second, x, y, entry->first.width, entry->first.height + entry->first.travel});
+    return entry->second;
+}
+
+void Pixels::add_key(int x, int y, PixelCap cap, int edge, int shadow_percent, bool down) {
+    const int depth = (placement_cell_height * shadow_percent + 50) / 100;
+    const auto index = frame.size() / 2;
+    if (motions.size() <= index) motions.emplace_back();
+    auto& motion = motions[index];
+    const int target = down ? depth : 0;
+    if (motion.target != target) {
+        motion = {position(motion), target, frame_time};
+    }
+    const int offset = static_cast<int>(std::lround(position(motion)));
+    moving |= animation_ms != 0 && motion.from != motion.target &&
+              frame_time - motion.started < std::chrono::milliseconds(animation_ms);
+
+    const int shadow = depth > 0 ?
+        texture({cap.width, cap.height, edge, edge, cap.radius_percent, false, {}}) : 0;
+    frame.push_back({shadow, x, y + depth / placement_cell_height, cap.width, cap.height,
+                     depth % placement_cell_height, -12});
+    const int width = cap.width;
+    const int height = cap.height;
+    frame.push_back({texture(std::move(cap)), x, y + offset / placement_cell_height, width,
+                     height, offset % placement_cell_height, -10});
 }
 
 int Pixels::upload(const PixelCap& cap) {
     const int width = std::min(cap.width * cell_width, 768);
     const int height = std::max(1, std::min(cap.height * cell_height, 384));
-    const int travel = cap.travel == 0 ? 0 : std::max(1, height * cap.travel / cap.height);
-    const int drop = (travel * cap.shadow_percent + 50) / 100;
     const double radius = std::min({width / 2.0, height / 2.0,
                                     width * cap.radius_percent / (100.0 * cap.width)});
-    auto data = raster(width, height, travel, cap.down, cap.face, cap.edge, radius, drop);
+    auto data = raster(width, height, cap.face, radius);
 #ifdef KBD_HAVE_PIXEL_FONT
     const int font_size = std::max(1, 3 * height / (4 * cap.height));
-    font->draw(data, width, height, cap.down ? drop : 0, font_size, cap);
+    if (!cap.label.empty()) font->draw(data, width, height, font_size, cap);
 #endif
     const char* compression = "";
 #ifdef KBD_HAVE_ZLIB
@@ -294,7 +361,7 @@ int Pixels::upload(const PixelCap& cap) {
         const int more = offset + length < encoded.size();
         if (offset == 0) {
             std::printf("\033_Ga=t,f=32,t=d,s=%d,v=%d,i=%d,q=1%s,m=%d;",
-                        width, height + travel, id, compression, more);
+                        width, height, id, compression, more);
         } else {
             std::printf("\033_Gm=%d;", more);
         }
@@ -309,16 +376,16 @@ void Pixels::present() {
 
     std::fputs("\033" "7", stdout);
     for (std::size_t i = 0; i < shown.size(); ++i) {
-        if (i >= frame.size() || shown[i] != frame[i]) {
+        if (shown[i].id && (i >= frame.size() || shown[i].id != frame[i].id)) {
             std::printf("\033_Ga=d,d=i,i=%d,p=%zu,q=2\033\\", shown[i].id, i + 1);
         }
     }
     for (std::size_t i = 0; i < frame.size(); ++i) {
         const auto& placement = frame[i];
-        if (i < shown.size() && shown[i] == placement) continue;
-        std::printf("\033[%d;%dH\033_Ga=p,i=%d,p=%zu,c=%d,r=%d,z=-10,C=1,q=1\033\\",
+        if (!placement.id || (i < shown.size() && shown[i] == placement)) continue;
+        std::printf("\033[%d;%dH\033_Ga=p,i=%d,p=%zu,c=%d,r=%d,Y=%d,z=%d,C=1,q=1\033\\",
                     placement.y + 1, placement.x + 1, placement.id, i + 1,
-                    placement.columns, placement.rows);
+                    placement.columns, placement.rows, placement.offset, placement.layer);
     }
     std::fputs("\033" "8", stdout);
     std::fflush(stdout);

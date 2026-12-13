@@ -34,6 +34,10 @@ Choose **Rounded corners → pixels** for smooth, filled keycaps with centered l
 
 **Pixel radius** sets the corner radius as a percentage of one terminal cell’s width. **Shadow depth** sets how far the cap and label descend. Pixel mode uses the exact percentage of a cell’s height. The text modes use one row for a nonzero depth. Set it to 0% for keys that highlight in place.
 
+**Pixel motion** sets the press and release duration, from 0 ms for instant motion to 500 ms. **Animation fps** controls how often the cap position updates.
+
+Pixel labels use Kitty’s active font when Kitty reports it and the face is installed where kbd runs. Other terminals use the system monospace font by default. To match a terminal that doesn’t report its font, launch kbd with `KBD_PIXEL_FONT='Your Font Family' ./build/kbd`.
+
 Custom themes are `.conf` files in `~/.config/kbd/themes/`. You can mix hex colors and xterm palette numbers in the same file:
 
 ```ini

@@ -226,7 +226,7 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
           bool releases, bool caps, bool num, std::wstring_view typed, Pixels& pixels) {
     const bool use_pixels = settings.corners == KeyCorners::pixels && pixels.available() &&
                             styles.pixel_held_text != 0;
-    if (use_pixels) pixels.begin_frame(COLS, LINES);
+    if (use_pixels) pixels.begin_frame(COLS, LINES, now, settings.pixel_motion_ms);
     wbkgdset(stdscr, ' ' | styles.page);
     erase();
     const int min_width = (layout.width * 3 + 3) / 4 + 2 * settings.padding;
@@ -339,13 +339,11 @@ void draw(const Layout& layout, const Settings& settings, const Styles& styles,
         if (use_pixels) {
             const auto fill = down ? theme.accent : fading ? theme.afterglow : theme.cap;
             pixels.add_key(x, top, {
-                .width = key_width, .height = height, .travel = travel,
-                .face = pixel_color(fill), .edge = pixel_color(theme.edge),
+                .width = key_width, .height = height, .face = pixel_color(fill),
                 .ink = pixel_color(down ? theme.ink : theme.text),
-                .radius_percent = settings.pixel_radius, .shadow_percent = settings.shadow_depth,
-                .down = down, .underlined = locked,
+                .radius_percent = settings.pixel_radius, .underlined = locked,
                 .label = use_symbol ? std::wstring(1, symbol) : std::wstring(label.begin(), label.end()),
-            });
+            }, pixel_color(theme.edge), travel * settings.shadow_depth, down);
         } else if (use_symbol) {
             glyph(label_y, x + (key_width - 1) / 2, symbol, 1, style);
         } else {
@@ -445,14 +443,14 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
             }
             last_draw = now;
         }
-        if (settings.particles && animating && !menu.open) {
+        if (!menu.open && ((settings.particles && animating) || pixels.animating())) {
             wake = std::min(wake, last_draw + std::chrono::microseconds(1000000 / settings.animation_fps));
         }
         dirty = false;
         const int wait_ms = wake == Clock::time_point::max() ? -1 :
             static_cast<int>(std::max(std::chrono::milliseconds::zero(),
                         std::chrono::ceil<std::chrono::milliseconds>(wake - Clock::now())).count());
-        const auto event = read_input(wait_ms);
+        auto event = read_input(wait_ms);
         dirty = Clock::now() >= wake;
         switch (event.type) {
         case EventType::closed:
@@ -463,6 +461,9 @@ int key_loop(Settings settings, const std::filesystem::path& directory, bool def
             continue;
         case EventType::graphics:
             dirty |= pixels.reply(event.code, event.flags != 0);
+            continue;
+        case EventType::font:
+            dirty |= pixels.set_terminal_font(std::move(event.font_name));
             continue;
         case EventType::focus_lost:
             focused = false;

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace kbd {
@@ -16,7 +17,7 @@ enum KeyCode {
 };
 
 enum class Phase { press = 1, repeat, release };
-enum class EventType { ignored, key, flags, graphics, focus_gained, focus_lost, resize, timeout, closed };
+enum class EventType { ignored, key, flags, graphics, font, focus_gained, focus_lost, resize, timeout, closed };
 
 struct Event {
     EventType type = EventType::ignored;
@@ -27,11 +28,13 @@ struct Event {
     int logical = 0;
     std::array<wchar_t, 16> text{};
     std::uint8_t text_size = 0;
+    std::string font_name{};
 };
 
 inline constexpr int shift_modifier = 1;
 inline constexpr int ctrl_modifier = 4;
 inline constexpr int required_flags = 10;
+inline constexpr std::string_view terminal_font_key = "6b697474792d71756572792d666f6e745f66616d696c79";
 inline constexpr std::string_view enable_input = "\033[>31u\033[?u";
 inline constexpr std::string_view disable_input = "\033[<1u";
 inline constexpr std::string_view enable_focus = "\033[?1004h";

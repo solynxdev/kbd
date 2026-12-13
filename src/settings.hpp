@@ -12,6 +12,7 @@ namespace kbd {
 enum class KeyCorners { square, stepped, outline, pixels };
 inline constexpr int max_pixel_radius = 200;
 inline constexpr int max_shadow_depth = 100;
+inline constexpr int max_pixel_motion = 500;
 
 struct ThemeColor {
     int value;
@@ -43,6 +44,7 @@ struct Settings {
     KeyCorners corners = KeyCorners::stepped;
     int pixel_radius = 65;
     int shadow_depth = 33;
+    int pixel_motion_ms = 90;
     bool particles = false;
     bool shift_layer = true;
     bool show_text = true;

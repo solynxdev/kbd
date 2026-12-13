@@ -37,6 +37,8 @@ constexpr std::array options{
            .high = max_pixel_radius, .step = 5, .suffix = "%"},
     Option{.label = "Shadow depth", .number = &Settings::shadow_depth,
            .high = max_shadow_depth, .step = 5, .suffix = "%"},
+    Option{.label = "Pixel motion", .number = &Settings::pixel_motion_ms,
+           .high = max_pixel_motion, .step = 10, .suffix = " ms"},
     Option{"Release effect", &Settings::release_effect},
     Option{"Release time", nullptr, &Settings::release_ms, 20, 500, 10},
     Option{"Particles", &Settings::particles},

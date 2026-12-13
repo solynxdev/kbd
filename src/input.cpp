@@ -150,14 +150,32 @@ Event text_key(int input) {
     return {EventType::key, input < 128 ? base_key(input) : 0, 0, Phase::press, false, input};
 }
 
-Event graphics_reply() {
-    std::array<char, 128> message{};
+Event font_reply(std::string_view response) {
+    if (!response.starts_with("1+r")) return {};
+    response.remove_prefix(3);
+    if (field(response, '=') != terminal_font_key || response.empty() ||
+        response.size() % 2 != 0) return {};
+    Event event{EventType::font};
+    while (!response.empty()) {
+        unsigned byte = 0;
+        const char* end = response.data() + 2;
+        const auto parsed = std::from_chars(response.data(), end, byte, 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || byte < 32 || byte > 126) return {};
+        event.font_name.push_back(static_cast<char>(byte));
+        response.remove_prefix(2);
+    }
+    return event;
+}
+
+Event terminal_reply(bool dcs) {
+    std::array<char, 512> message{};
     std::size_t length = 0;
     for (int value; (value = getch()) != ERR;) {
         if (value == KEY_RESIZE) return {EventType::resize};
         if (value == 27) {
             if (getch() != '\\') return {};
             const std::string_view response(message.data(), length);
+            if (dcs) return length < message.size() ? font_reply(response) : Event{};
             if (!response.starts_with("Gi=")) return {};
             const auto header_end = response.find(';');
             if (header_end == response.npos) return {};
@@ -193,7 +211,7 @@ Event read_input(int wait_ms) {
         return {next == KEY_RESIZE ? EventType::resize : EventType::ignored};
     }
     const auto prefix = static_cast<int>(next);
-    if (prefix == '_') return graphics_reply();
+    if (prefix == '_' || prefix == 'P') return terminal_reply(prefix == 'P');
     if (prefix != '[' && prefix != 'O') {
         if (prefix < 32 && prefix != '\t' && prefix != '\r' && prefix != 27) return {};
         auto event = text_key(prefix);

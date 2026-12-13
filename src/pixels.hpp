@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <compare>
 #include <map>
 #include <memory>
@@ -15,13 +16,9 @@ enum class GraphicsState { untested, probing, available, unavailable };
 struct PixelCap {
     int width;
     int height;
-    int travel;
     int face;
-    int edge;
     int ink;
     int radius_percent;
-    int shadow_percent;
-    bool down;
     bool underlined;
     std::wstring label;
     auto operator<=>(const PixelCap&) const = default;
@@ -33,13 +30,16 @@ public:
     ~Pixels();
     void probe();
     bool reply(int id, bool okay);
+    bool set_terminal_font(std::string name);
     bool available() const { return state == GraphicsState::available; }
     bool has_glyph(wchar_t symbol) const;
     void reset();
 
-    void begin_frame(int columns, int rows);
-    void add_key(int x, int y, PixelCap cap);
+    using Clock = std::chrono::steady_clock;
+    void begin_frame(int columns, int rows, Clock::time_point now, int animation_ms);
+    void add_key(int x, int y, PixelCap cap, int edge, int shadow_percent, bool down);
     void present();
+    bool animating() const { return moving; }
 
 private:
     struct Font;
@@ -50,18 +50,34 @@ private:
         int y;
         int columns;
         int rows;
+        int offset;
+        int layer;
         bool operator==(const Placement&) const = default;
     };
 
+    struct Motion {
+        double from = 0;
+        int target = 0;
+        Clock::time_point started{};
+    };
+    double position(const Motion& motion) const;
+    int texture(PixelCap cap);
     int upload(const PixelCap& cap);
     GraphicsState state = GraphicsState::untested;
     int cell_width = 8;
     int cell_height = 16;
+    int placement_cell_height = 16;
     int next_id = graphics_probe_id + 1;
+    Clock::time_point frame_time{};
+    int animation_ms = 0;
+    bool moving = false;
     std::unique_ptr<Font> font;
+    std::string font_name;
+    bool font_override = false;
     std::map<PixelCap, int> sprites;
     std::vector<Placement> frame;
     std::vector<Placement> shown;
+    std::vector<Motion> motions;
 };
 
 }
